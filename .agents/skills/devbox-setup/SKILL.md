@@ -73,7 +73,7 @@ Next is phase 4, not `start`: project Docker moves the data directory and refuse
 
 ## Phase 4 - project Docker (on the workstation, once)
 
-In an interactive shell on the workstation (`ssh <workstation>`; `sudo` fails in a command handed to `ssh`, even with
+In an interactive shell on the workstation (`ssh <workstation>`; handed to `ssh` as a command, it fails even with
 `-t`):
 
 ```bash
