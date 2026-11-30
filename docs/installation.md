@@ -147,10 +147,11 @@ same on the workstation, so from then on `devbox <TAB>` works in any new shell o
 current user). Edit `~/devbox/.env`, at minimum `DEVBOX_EXTRA_AUTHORIZED_KEYS` with `devbox.pub`.
 
 Provision the project Docker daemon once: needs `.env` present, moves `DEVBOX_DATA_DIR` to `/home/dev` under `dev`,
-refusing while the container runs (before the first `start`):
+refusing while the container runs (before the first `start`). Run it in an interactive shell on the workstation
+(`ssh <workstation>`): `sudo` fails when the command is handed to `ssh`, even with `-t`:
 
 ```bash
-ssh -t <workstation> 'cd ~/devbox && sudo ./bin/devbox docker setup'
+cd ~/devbox && sudo ./bin/devbox docker setup
 ```
 
 `--check` reports what's missing, unchanged otherwise; see [Docker](docker.md). Then start the container:

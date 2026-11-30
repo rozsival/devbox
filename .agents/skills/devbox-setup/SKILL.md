@@ -73,8 +73,11 @@ Next is phase 4, not `start`: project Docker moves the data directory and refuse
 
 ## Phase 4 - project Docker (on the workstation, once)
 
+In an interactive shell on the workstation (`ssh <workstation>`; `sudo` fails in a command handed to `ssh`, even with
+`-t`):
+
 ```bash
-ssh -t <workstation> 'cd ~/devbox && sudo ./bin/devbox docker setup'
+cd ~/devbox && sudo ./bin/devbox docker setup
 ```
 
 Needs `sudo`, idempotent; `--check` reports state, no changes made. Installs `uidmap`, `slirp4netns`;
