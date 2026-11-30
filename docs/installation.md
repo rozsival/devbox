@@ -148,7 +148,7 @@ current user). Edit `~/devbox/.env`, at minimum `DEVBOX_EXTRA_AUTHORIZED_KEYS` w
 
 Provision the project Docker daemon once: needs `.env` present, moves `DEVBOX_DATA_DIR` to `/home/dev` under `dev`,
 refusing while the container runs (before the first `start`). Run it in an interactive shell on the workstation
-(`ssh <workstation>`): `sudo` fails when the command is handed to `ssh`, even with `-t`:
+(`ssh <workstation>`): handed to `ssh` as a command, even with `-t`, it fails:
 
 ```bash
 cd ~/devbox && sudo ./bin/devbox docker setup

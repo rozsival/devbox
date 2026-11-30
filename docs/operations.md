@@ -26,7 +26,7 @@ Claude Code, Codex and moshi-hook inside the running container and applies no re
 
 A deploy that changes `cli/lib/docker_setup.sh` — the boundary ruleset, the daemon's unit, its user manager's drop-in —
 also needs `sudo ./bin/devbox docker setup`, run in an interactive shell on the workstation (`ssh <workstation>`, not a
-command handed to `ssh`, which `sudo` fails): until then the host keeps the old
+command handed to `ssh`, where it fails even with `-t`): until then the host keeps the old
 files. `doctor` flags a stale ruleset, firewall unit or drop-in and sshd's effective `DenyUsers`;
 `sudo ./bin/devbox docker setup --check` reports every piece, the daemon unit included.
 

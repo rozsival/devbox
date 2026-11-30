@@ -71,8 +71,8 @@ not an obstacle. Those sessions are the user's herdr panes, often agents mid-tas
 client-side message. So: run `sessions`, report how many are connected and what the pending step is, and let the user
 choose. Add `--force` only after an explicit go-ahead that names the cost.
 
-**Interactive prompts an agent cannot answer.** `sudo` (`docker setup`, `docker setup --check`) needs an interactive
-shell on the workstation - a command handed to `ssh`, even `ssh -t`, fails. Tell the user to `ssh <workstation>` and run
+**Interactive prompts an agent cannot answer.** `sudo` (`docker setup`, `docker setup --check`) wants a password, and
+`docker setup` handed to `ssh` as a command fails even with `-t`. Tell the user to `ssh <workstation>` and run
 `cd ~/devbox && sudo ./bin/devbox docker setup --check` there, and pick up from its output.
 
 **Flags that remove a safeguard.** `sync omp --allow-unguarded` ships a config without the `bash:` guardrail block
