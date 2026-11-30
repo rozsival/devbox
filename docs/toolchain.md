@@ -400,12 +400,11 @@ url = "https://mcp.example.com/mcp"
 http_headers_helper = "~/.local/bin/mcp-token example"
 ```
 
-**OMP** needs entries of its own. It reads `~/.claude.json`'s servers too — the preset's `enabledProviders: [claude]`
-turns that source on — but drops `headersHelper`, so that copy of the entry connects without an `Authorization` header.
-A header value starting with `!` is a command run through `/bin/sh -c` (10 s timeout), and its trimmed output becomes
-the value, so OMP takes `--raw`. An entry in `~/.omp/agent/mcp.json` outranks the Claude Code one **with the same
-name**, which then never connects; under a different name both load. Codex's `config.toml` is a source only when `codex`
-is in `enabledProviders`, which the preset leaves out.
+**OMP** needs entries of its own. Since 19.3 it reads nothing under `~/.claude` and no `~/.claude.json`, so a server
+registered only with Claude Code does not exist for OMP. A header value starting with `!` is a command run through
+`/bin/sh -c` (10 s timeout), and its trimmed output becomes the value, so OMP takes `--raw`. OMP's one-time migration
+from `~/.claude` copies Claude Code's servers into `~/.omp/agent/mcp.json` without `headersHelper`: give each copied
+entry the header below.
 
 ```json
 {
@@ -449,22 +448,22 @@ on the Devbox, or the user's own credentials on the laptop. Three pieces, each i
 | `devbox-runtime` skill                    | How-tos for both machines (missing tools, Docker, ports for the user, secrets, git and `gh` failures), from `home/.agents/skills/devbox-runtime`: copied to `~/.agents/skills`, which OMP and Codex read, and linked from `~/.claude/skills`                                                                   |
 | `@~/.config/devbox/agent-context.md` line | Appended once to `~/.claude/CLAUDE.md`; the rest of that file stays yours (a Dotfiles symlink is written through)                                                                                                                                                                                              |
 | `~/.codex/AGENTS.md`                      | A copy of `~/.claude/CLAUDE.md` with its `@` imports expanded, for Codex, which reads that one global file and expands no imports. Rewritten on every run; a file without the marker comment on its first line is yours and left alone                                                                         |
+| `~/.omp/agent/DEVBOX.md`                  | One line, `@~/.claude/CLAUDE.md`, for OMP, which reads nothing under `~/.claude` since 19.3 but expands imports itself. Rewritten on every run                                                                                                                                                                 |
 
 One file reaches every session: `~/.claude/CLAUDE.md`, so what you add to it - your own instructions, more imports -
 reaches all three agents. Claude Code reads it natively and Codex reads the copy in `~/.codex/AGENTS.md`, which is as
-fresh as the last `bootstrap` or `agent install`; both doctors report a stale one.
-OMP reads the former because the shared preset lists `claude` under `enabledProviders`; OMP also expands the `@` import
-there and, unlike an `AGENTS.md`, hands it to task subagents. Two conditions in OMP's own config can still hide it, so
-both doctors and both installers report them rather than edit that file:
+fresh as the last `bootstrap` or `agent install`; both doctors report a stale one. OMP reads it live through
+`DEVBOX.md`, which the shared preset lists under `contextFiles.extra`: an extra context file, unlike an `AGENTS.md`,
+reaches task subagents too. The preset's `skills.customDirectories: [~/.claude/skills]` gives OMP the skills installed
+for Claude Code alone (`moshi-hook`'s `moshi-visuals`); the `~/.agents/skills` links there are deduplicated. Both doctors
+and both installers report what in OMP's own config can still hide them, rather than edit that file:
 
-- `claude` missing from `enabledProviders` (or listed in `disabledProviders`): `./bin/devbox sync omp` applies the
-  preset.
-- A non-empty `~/.omp/agent/AGENTS.md`: OMP keeps one user-level context file and its own wins, so move that content
-  into `~/.claude/CLAUDE.md`.
-
-> [!NOTE]
-> Enabling the `claude` provider loads more than `CLAUDE.md` into OMP: skills in `~/.claude/skills` (identical copies of
-> the `~/.agents/skills` ones are dropped; `moshi-hook`'s `moshi-visuals` is new to OMP) and Claude Code's user plugins.
+- `DEVBOX.md` missing from `contextFiles.extra`, `~/.claude/skills` from `skills.customDirectories`, or
+  `custom-context` listed in `disabledProviders`: `./bin/devbox sync omp` applies the preset.
+- What OMP's one-time migration from `~/.claude` (whichever answer you gave it) left in `~/.omp/agent`: a copy of or link
+  to `CLAUDE.md` as `AGENTS.md`, and copies of the `~/.claude/skills` skills, which OMP would load twice. The installers
+  delete them while they are identical and once the config reads the originals (after `sync omp`), never the only
+  copy; a drifted copy is reported for you to delete.
 
 `DEVBOX_ENV=devbox` needs an image built after the marker was added: until `./bin/devbox start` or `rebuild` runs,
 sessions on the Devbox get `laptop`, and `doctor host` and `bootstrap` say so. To change what agents are told, edit the
@@ -736,11 +735,11 @@ installed here, reporting `Failed to install 2` for two rejecting global install
 No — it launches and drives Chrome headless as `dev` with `cap_drop: [ALL]` unchanged, verified via `agent-browser open`
 plus `snapshot`. Headed mode needs the omitted GTK packages and a virtual display.
 
-### Why does OMP reach an MCP server without its token?
+### Why does OMP not see an MCP server Claude Code has?
 
-Its Claude Code source drops `headersHelper`. Add the server to `~/.omp/agent/mcp.json` under the **same name**, with
-the `!~/.local/bin/mcp-token --raw <name>` header ([MCP server tokens](#-mcp-server-tokens)): the native entry then
-replaces the Claude Code one.
+OMP reads no `~/.claude.json` since 19.3. Add the server to `~/.omp/agent/mcp.json`, with the
+`!~/.local/bin/mcp-token --raw <name>` header when it needs a token ([MCP server tokens](#-mcp-server-tokens)); an entry
+OMP's migration copied from Claude Code lacks that header and connects without it.
 
 ### Do the skills survive a rebuild?
 

@@ -236,13 +236,14 @@ doctor_host() {
   esac
 
   # Which machine an agent believes it is on: the devbox template imported
-  # through ~/.claude/CLAUDE.md, read by OMP only with `claude` in its
-  # enabledProviders, plus the image's /etc/devbox-env marker behind
-  # DEVBOX_ENV. Checked by the same script bootstrap installs them with.
+  # through ~/.claude/CLAUDE.md, which OMP reads through ~/.omp/agent/DEVBOX.md
+  # once its config lists that file in contextFiles.extra, plus the image's
+  # /etc/devbox-env marker behind DEVBOX_ENV. Checked by the same script
+  # bootstrap installs them with.
   local agent_context_out context_line
   if agent_context_out="$(compose exec -T "${SERVICE}" \
     bash /opt/devbox/container/agent-context check devbox /opt/devbox/home 2>&1)"; then
-    log_success 'agent context current (devbox): marker, ~/.config/devbox/agent-context.md, CLAUDE.md import, OMP reads it, ~/.codex/AGENTS.md copy, devbox-runtime skill'
+    log_success 'agent context current (devbox): marker, ~/.config/devbox/agent-context.md, CLAUDE.md import, OMP DEVBOX.md import and skills, ~/.codex/AGENTS.md copy, devbox-runtime skill'
   else
     while IFS= read -r context_line; do
       [[ -z "${context_line}" ]] || fail "agent context: ${context_line}"

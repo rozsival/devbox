@@ -214,11 +214,12 @@ fi
 
 # Which machine this is, for every agent session: the laptop template as
 # ~/.config/devbox/agent-context.md, one import line appended to your
-# ~/.claude/CLAUDE.md (Claude Code reads it, and OMP with `claude` in its
-# enabledProviders), a copy of that file with its imports expanded as
-# ~/.codex/AGENTS.md for Codex, and the
-# devbox-runtime skill. What it cannot fix - OMP's own config, a shadowing
-# ~/.omp/agent/AGENTS.md, a ~/.codex/AGENTS.md of your own - is listed below.
+# ~/.claude/CLAUDE.md (Claude Code reads it), ~/.omp/agent/DEVBOX.md importing
+# that file for OMP (which reads nothing under ~/.claude), a copy of it with
+# its imports expanded as ~/.codex/AGENTS.md for Codex, and the devbox-runtime
+# skill; identical leftovers of OMP's migration from ~/.claude are deleted.
+# What it cannot fix - OMP's own config, a drifted migration copy, a
+# ~/.codex/AGENTS.md of your own - is listed below.
 agent_context="${REPO_ROOT}/container/agent-context"
 if agent_context_out="$("${BASH}" "${agent_context}" apply laptop "${TEMPLATE_DIR}" 2>&1)"; then
   [[ -z ${agent_context_out} ]] || while IFS= read -r line; do log_success "${line}"; done <<<"${agent_context_out}"

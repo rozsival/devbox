@@ -9,15 +9,21 @@
 #                                       @-imports expanded, rewritten every run:
 #                                       Codex reads that one file and expands no
 #                                       imports
+#   ~/.omp/agent/DEVBOX.md              one line importing ~/.claude/CLAUDE.md,
+#                                       rewritten every run: OMP (since 19.3)
+#                                       reads nothing under ~/.claude
 #   ~/.agents/skills/devbox-runtime     the how-to skill (OMP and Codex read it
 #                                       there),
 #   ~/.claude/skills/devbox-runtime     linked for Claude Code
 #
-# One file reaches every session because OMP reads ~/.claude/CLAUDE.md too once
-# `claude` is in its enabledProviders (the shared preset lists it), expands its
-# @-imports, and - unlike an AGENTS.md - hands it to task subagents. Both
-# conditions live in OMP's own config, so `check` reports them; `apply` never
-# edits that file.
+# One file reaches every session: OMP loads DEVBOX.md as an extra context file
+# (`contextFiles.extra` in the shared preset), expands its @-imports and - unlike
+# an AGENTS.md - hands it to task subagents; the preset's
+# `skills.customDirectories` adds ~/.claude/skills. Both live in OMP's own
+# config, so `check` reports them; `apply` never edits that file. What OMP's
+# one-time migration from ~/.claude copied into ~/.omp/agent - CLAUDE.md as
+# AGENTS.md, the skills - `apply` removes while identical (OMP would load it
+# twice), and `check` reports once it has drifted.
 #
 # Run in place from the checkout or the image, never installed: bootstrap.sh
 # (devbox), `devbox agent install` (laptop), and both doctors through `check`.
@@ -61,6 +67,10 @@ readonly skill_dir="${HOME}/.agents/skills/devbox-runtime"
 readonly claude_skill="${HOME}/.claude/skills/devbox-runtime"
 readonly omp_config="${HOME}/.omp/agent/config.yml"
 readonly omp_native="${HOME}/.omp/agent/AGENTS.md"
+readonly omp_context="${HOME}/.omp/agent/DEVBOX.md"
+readonly omp_context_line='@~/.claude/CLAUDE.md'
+readonly omp_skills="${HOME}/.omp/agent/skills"
+readonly claude_skills="${HOME}/.claude/skills"
 readonly codex_md="${HOME}/.codex/AGENTS.md"
 readonly codex_override="${HOME}/.codex/AGENTS.override.md"
 # First line of the rendered ~/.codex/AGENTS.md: what marks the file as this
@@ -116,15 +126,58 @@ codex_md_is_ours() {
   [[ ! -L ${codex_md} && "$(head -n 1 "${codex_md}")" == "${codex_marker}" ]]
 }
 
-# Whether a top-level YAML list - flow (`key: [a, b]`) or block (`- a` lines) -
-# holds one of the given values, quotes and `# comments` ignored. Enough for
-# OMP's config.yml without a YAML parser on either machine; path-scoped object
-# entries are skipped, they never name a bare provider.
+# Whether ~/.omp/agent/AGENTS.md is what OMP's migration made of
+# ~/.claude/CLAUDE.md: a link to it or a byte-identical copy, which OMP would
+# load beside DEVBOX.md, every line twice. When both name the same file, only
+# a link on the OMP side counts: CLAUDE.md linking into ~/.omp/agent would make
+# AGENTS.md the one real copy.
+omp_native_is_claude_md() {
+  [[ -s ${omp_native} && -e ${claude_md} ]] || return 1
+  if [[ ${omp_native} -ef ${claude_md} ]]; then
+    [[ -L ${omp_native} ]]
+  else
+    [[ ! -L ${omp_native} ]] && cmp -s "${omp_native}" "${claude_md}"
+  fi
+}
+
+# Every skill in ~/.omp/agent/skills named like one in ~/.claude/skills, which
+# OMP scans itself, one per line: `same <name>` for a link to it or an
+# identical copy (what the migration made), `stale <name>` for one that
+# differs - OMP keeps the bare name for the ~/.claude/skills one and loads this
+# one beside it under a namespaced name. Nothing when the two directories are
+# one, and a skill both sides name the same directory for is `same` only as a
+# link on the OMP side: otherwise the OMP side holds the real files.
+omp_skill_copies() {
+  local dir name
+  [[ ! ${omp_skills} -ef ${claude_skills} ]] || return 0
+  for dir in "${omp_skills}"/*/; do
+    dir="${dir%/}"
+    name="${dir##*/}"
+    [[ -e ${claude_skills}/${name} ]] || continue
+    if [[ ${dir} -ef ${claude_skills}/${name} ]]; then
+      [[ -L ${dir} ]] && printf 'same %s\n' "${name}"
+    elif diff -rq "${dir}" "${claude_skills}/${name}" >/dev/null 2>&1; then
+      printf 'same %s\n' "${name}"
+    else
+      printf 'stale %s\n' "${name}"
+    fi
+  done
+}
+
+# Whether a YAML list - flow (`key: [a, b]`) or block (`- a` lines) - holds one
+# of the given values, quotes and `# comments` ignored. The key is top-level
+# (`disabledProviders`) or one level down (`skills.customDirectories`). Enough
+# for OMP's config.yml without a YAML parser on either machine; path-scoped
+# object entries are skipped, they never name a bare value.
 yaml_list_has() {
-  local file="$1" key="$2"
+  local file="$1" key="$2" parent=''
   shift 2
   [[ -r ${file} ]] || return 1
-  awk -v key="${key}" -v want=" $* " '
+  [[ ${key} != *.* ]] || {
+    parent="${key%%.*}"
+    key="${key#*.}"
+  }
+  awk -v parent="${parent}" -v key="${key}" -v want=" $* " '
     # A YAML comment: `#` at the start or after whitespace, outside quotes.
     function uncomment(s, i, c, q) {
       q = ""
@@ -140,9 +193,17 @@ yaml_list_has() {
       gsub(/^[[:space:]"'\'']+|[[:space:]"'\'',]+$/, "", v)
       return v != "" && index(want, " " v " ") > 0
     }
-    $0 ~ "^" key ":" {
-      v = $0
-      v = uncomment(substr(v, length(key) + 2))
+    /^[[:space:]]*(#|$)/ { next }
+    { match($0, /^ */); ind = RLENGTH }
+    inlist {
+      if ($0 ~ /^[[:space:]]*-/ && ind >= kind) { v = uncomment($0); sub(/^[[:space:]]*-/, "", v); if (hit(v)) found = 1; next }
+      exit
+    }
+    parent != "" && !inparent { if ($0 ~ "^" parent ":") inparent = 1; next }
+    parent != "" && ind == 0 { exit }
+    (parent == "" ? ind == 0 : ind > 0) && $0 ~ "^[[:space:]]*" key ":" {
+      kind = ind
+      v = uncomment(substr($0, ind + length(key) + 2))
       sub(/^[[:space:]]*/, "", v)
       if (v ~ /^\[/) {
         gsub(/\[|\]/, "", v)
@@ -150,17 +211,42 @@ yaml_list_has() {
         for (i = 1; i <= n; i++) if (hit(items[i])) found = 1
         exit
       }
+      if (v != "") exit
       inlist = 1
-      next
     }
-    inlist && /^[[:space:]]*-/ { v = uncomment($0); sub(/^[[:space:]]*-/, "", v); if (hit(v)) found = 1; next }
-    inlist && /^[^[:space:]#]/ { exit }
     END { exit !found }
   ' "${file}"
 }
 
+# Whether OMP's config scans ~/.claude/skills (`skills.customDirectories`).
+omp_reads_claude_skills() {
+  # shellcheck disable=SC2088 # literal ~ paths as written in the config
+  yaml_list_has "${omp_config}" skills.customDirectories '~/.claude/skills' '~/.claude/skills/' \
+    "${HOME}/.claude/skills" "${HOME}/.claude/skills/"
+}
+
 apply() {
-  local rendered
+  local rendered state name
+  # What OMP's one-time migration from ~/.claude left in ~/.omp/agent, removed
+  # only while identical to what OMP now reads directly - so nothing of the
+  # user's is lost - and only once OMP's config reads that instead, so a config
+  # still awaiting `devbox sync omp` keeps the copy meanwhile. Before the import
+  # is appended to CLAUDE.md below, which would make the copy differ. A drifted
+  # or kept copy is `check`'s to report.
+  # shellcheck disable=SC2310 # the status is the point
+  if omp_native_is_claude_md && yaml_list_has "${omp_config}" contextFiles.extra DEVBOX.md; then
+    rm -f "${omp_native}"
+    printf 'removed %s (a copy of %s, which OMP reads through %s)\n' "${omp_native}" "${claude_md}" "${omp_context}"
+  fi
+  # shellcheck disable=SC2310 # the status is the point
+  if omp_reads_claude_skills; then
+    while read -r state name; do
+      [[ ${state} == same ]] || continue
+      rm -rf "${omp_skills:?}/${name}"
+      printf 'removed %s/%s (a copy of %s/%s, which OMP reads itself)\n' "${omp_skills}" "${name}" "${claude_skills}" "${name}"
+    done < <(omp_skill_copies)
+  fi
+
   mkdir -p "${context%/*}"
   rendered="$(mktemp "${context}.XXXXXX")"
   render_context >"${rendered}"
@@ -176,6 +262,11 @@ apply() {
     mkdir -p "${skill_dir}"
     install -m 644 "${skill_src}" "${skill_dir}/SKILL.md"
     printf 'installed %s\n' "${skill_dir}"
+  fi
+  if ! cmp -s <(printf '%s\n' "${omp_context_line}") "${omp_context}"; then
+    mkdir -p "${omp_context%/*}"
+    printf '%s\n' "${omp_context_line}" >"${omp_context}"
+    printf 'installed %s (imports %s)\n' "${omp_context}" "${claude_md}"
   fi
   # Only a link or nothing is ours to replace: a real directory there is a skill
   # of the user's own, which `check` reports instead.
@@ -214,7 +305,7 @@ apply() {
 }
 
 check() {
-  local problems=()
+  local problems=() state name
   # shellcheck disable=SC2088 # every ~ below is a literal ~ in a message
   {
     if [[ ${side} == devbox && ! -e /etc/devbox-env ]]; then
@@ -239,15 +330,28 @@ check() {
     # Codex reads the override instead of AGENTS.md when it holds anything.
     [[ ! -s ${codex_override} ]] ||
       problems+=('~/.codex/AGENTS.override.md shadows ~/.codex/AGENTS.md in Codex, so Codex sessions miss the agent context - delete it')
-    # OMP keeps one user-level context file and its own wins: this one would
-    # silently replace ~/.claude/CLAUDE.md, the agent context included.
-    [[ ! -s ${omp_native} ]] ||
-      problems+=('~/.omp/agent/AGENTS.md shadows ~/.claude/CLAUDE.md in OMP, so OMP sessions miss the agent context - move its content into ~/.claude/CLAUDE.md and delete it')
-    if yaml_list_has "${omp_config}" disabledProviders claude; then
-      problems+=('~/.omp/agent/config.yml lists claude in disabledProviders, so OMP sessions miss the agent context - remove it')
-    elif ! yaml_list_has "${omp_config}" enabledProviders claude '*' all; then
-      problems+=("~/.omp/agent/config.yml does not list claude in enabledProviders, so OMP sessions miss the agent context - add it, or apply the preset with 'devbox sync omp' from the laptop")
+    cmp -s <(printf '%s\n' "${omp_context_line}") "${omp_context}" ||
+      problems+=("~/.omp/agent/DEVBOX.md is missing or stale (one line, '${omp_context_line}'), so OMP sessions miss the agent context - run ${fix}")
+    # shellcheck disable=SC2310 # the status is the point
+    if omp_native_is_claude_md; then
+      problems+=("~/.omp/agent/AGENTS.md is a copy of ~/.claude/CLAUDE.md, which OMP already reads through DEVBOX.md, so OMP sessions get it twice - run ${fix}")
+    elif grep -qxF -- "${import_line}" "${omp_native}" 2>/dev/null; then
+      problems+=('~/.omp/agent/AGENTS.md imports the agent context too, so OMP sessions get it twice - move what is yours into ~/.claude/CLAUDE.md and delete it')
     fi
+    while read -r state name; do
+      if [[ ${state} == same ]]; then
+        problems+=("~/.omp/agent/skills/${name} is a copy of ~/.claude/skills/${name}, which OMP already reads - run ${fix}")
+      else
+        problems+=("~/.omp/agent/skills/${name} differs from ~/.claude/skills/${name}, which OMP loads under that name, so this one appears under a namespaced name - delete it, or rename it if it is yours")
+      fi
+    done < <(omp_skill_copies)
+    if yaml_list_has "${omp_config}" disabledProviders custom-context; then
+      problems+=('~/.omp/agent/config.yml lists custom-context in disabledProviders, so OMP ignores DEVBOX.md and sessions miss the agent context - remove it')
+    elif ! yaml_list_has "${omp_config}" contextFiles.extra DEVBOX.md; then
+      problems+=("~/.omp/agent/config.yml does not list DEVBOX.md in contextFiles.extra, so OMP sessions miss the agent context - apply the preset with 'devbox sync omp' from the laptop")
+    fi
+    omp_reads_claude_skills ||
+      problems+=("~/.omp/agent/config.yml does not list ~/.claude/skills in skills.customDirectories, so OMP misses the skills installed only for Claude Code (moshi-hook's moshi-visuals) - apply the preset with 'devbox sync omp' from the laptop")
   }
   ((${#problems[@]} == 0)) && return 0
   printf '%s\n' "${problems[@]}"
