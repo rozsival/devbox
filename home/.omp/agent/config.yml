@@ -43,10 +43,16 @@ extendedContext: false
 statusLine:
   compactThinkingLevel: false
 disabledProviders: []
-# Reads ~/.claude/CLAUDE.md, which imports the machine's agent context (devbox or laptop) for Claude Code
-# and OMP alike, task subagents included; also loads ~/.claude/skills and Claude's user plugins.
-enabledProviders:
-  - claude
+# OMP reads nothing under ~/.claude (since 19.3). DEVBOX.md, which container/agent-context writes into
+# ~/.omp/agent, imports ~/.claude/CLAUDE.md - the machine's agent context (devbox or laptop) included - and as an
+# extra context file, unlike an AGENTS.md, it reaches task subagents too. The skill directory brings in what is
+# installed for Claude Code alone (moshi-hook's moshi-visuals); the ~/.agents/skills links there are deduplicated.
+contextFiles:
+  extra:
+    - DEVBOX.md
+skills:
+  customDirectories:
+    - ~/.claude/skills
 advisor:
   enabled: true
   syncBacklog: '1'

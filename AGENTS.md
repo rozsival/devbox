@@ -283,13 +283,18 @@ the host's root Docker daemon.
   expanded (Codex reads that one global file and expands no imports), so whatever the user adds to `CLAUDE.md`
   reaches Codex after the next run. The copy starts with a marker comment: only a file with it, the link earlier
   versions made, or an absent or empty one is rewritten; any other holds the user's own text, which `check` reports.
-  That one file reaches Claude Code natively and OMP through `enabledProviders: [claude]` in the
-  shared preset (OMP expands the import and, unlike an `AGENTS.md`, passes it to task subagents); `check`
-  prints one problem per line: stale files, a missing import, `claude` absent from OMP's `enabledProviders`
-  or present in `disabledProviders` (parsed with awk, no YAML tool on either machine), a non-empty
-  `~/.omp/agent/AGENTS.md` (OMP keeps one user-level context file and its own wins), a `~/.codex/AGENTS.md` that is
-  stale or the user's own, a non-empty `~/.codex/AGENTS.override.md` (Codex reads it instead of `AGENTS.md`),
-  and the `/etc/devbox-env` marker missing on the Devbox or present on the laptop. It never edits OMP's config.
+  That one file reaches Claude Code natively and OMP, which since 19.3 reads nothing under `~/.claude`, through
+  `~/.omp/agent/DEVBOX.md`: one `@~/.claude/CLAUDE.md` line, rewritten every run and loaded through
+  `contextFiles.extra: [DEVBOX.md]` in the shared preset (OMP expands the import and, unlike an `AGENTS.md`, passes an
+  extra context file to task subagents); the preset's `skills.customDirectories: [~/.claude/skills]` brings in the
+  skills installed for Claude Code alone. `apply` also deletes what OMP's one-time migration from `~/.claude` left in
+  `~/.omp/agent` while it is identical (a copy of or link to `CLAUDE.md` as `AGENTS.md`, copies of the
+  `~/.claude/skills` skills - OMP would load them twice). `check` prints one problem per line: stale files, a missing
+  import, a missing `DEVBOX.md` or `contextFiles.extra`/`skills.customDirectories` entry, `custom-context` in
+  `disabledProviders` (parsed with awk, no YAML tool on either machine), a migration copy left or drifted, a
+  `~/.codex/AGENTS.md` that is stale or the user's own, a non-empty `~/.codex/AGENTS.override.md` (Codex reads it
+  instead of `AGENTS.md`), and the `/etc/devbox-env` marker missing on the Devbox or present on the laptop. It never
+  edits OMP's config.
   Bash >= 4.2 and BSD tools, since the laptop runs it under `bin/devbox`
 - `bashly-settings.yml`, `cli/` and `bin/devbox` - the one CLI for both machines. `bashly-settings.yml` points
   bashly at `cli/` and writes `bin/`; `cli/bashly.yml` declares the commands, `cli/commands/` holds their
