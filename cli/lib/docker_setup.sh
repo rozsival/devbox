@@ -590,7 +590,9 @@ services:
   ${SERVICE}:
     extra_hosts:
 HOSTS_HEAD
-  printf '%s\n' "${hosts[@]}" | sort -u | sed "s/.*/      - '&'/"
+  # LC_ALL=C: setup writes this as root and doctor renders it as the deploying
+  # user, whose locales collate `.` and `:` differently.
+  printf '%s\n' "${hosts[@]}" | LC_ALL=C sort -u | sed "s/.*/      - '&'/"
 }
 
 # After step_netfilter, from the same resolution. Owned like .env, which the
