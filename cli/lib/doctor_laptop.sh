@@ -222,7 +222,7 @@ doctor_laptop() {
         got_key="$(git -C / -c "remote.origin.url=${probe}" config user.signingkey || true)"
         got_ssh="$(git -C / -c "remote.origin.url=${probe}" config core.sshCommand || true)"
         if [[ ${got_email} == "$(di_get "${slug}" email)" && ${got_key} == "${SSH_DIR}/signing_${slug}.pub" &&
-        ${got_ssh} == "${tag:+ssh -P ${tag}}" ]]; then
+          ${got_ssh} == "${tag:+ssh -P ${tag}}" ]]; then
           log_success "[${slug}] ${pattern} → ${got_email}${tag:+, ssh -P ${tag}}"
         else
           fail "[${slug}] a ${pattern} remote gets '${got_email:-no email}', '${got_key:-no signing key}', '${got_ssh:-no sshCommand}' - add includeIf \"hasconfig:remote.*.url:${pattern}\" to ~/.gitconfig with path = a file holding: devbox-identities render org-gitconfig ${slug}"
