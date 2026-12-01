@@ -466,7 +466,8 @@ the host's root Docker daemon.
     authenticating - including `Host <workstation>`, whose hostname the repo names nowhere: it reads
     `DEVBOX_HOST` from the environment or `.push.env` - the same per-laptop value `devbox deploy` resolves,
     deliberately one name and one file rather than two - and skips that one check when it is unset. Unsets
-    the launcher's exports and strips its PATH entry first, so it is meaningful from inside an agent session.
+    the launcher's exports and strips its PATH entries (the agent directory and its `fenced/`, whose `git` shim would
+    re-apply the fence) first, so it is meaningful from inside an agent session.
     Also fails each `container/agent-context check laptop` problem (the `~/.codex/AGENTS.md` copy included); `doctor
     host` runs `check devbox` in the container the same way, probes `codex --version`, requires `codex` to resolve to
     its launcher through a symlink, and fails when `~/.codex/rules/devbox.rules` differs from the repo's (run
