@@ -32,8 +32,8 @@ Everything is on the `/home/dev` bind mount, so it survives rebuilds and is set 
 | SSH public keys, one pair per identity   | `~/.ssh/id_*.pub` (authentication), `~/.ssh/signing_*.pub` (signing) | `bootstrap`, from `identities.conf` — no private key present                |
 | `gh` tokens, one per identity            | `~/.config/devbox/secrets.env`                                       | you, a read-only fine-grained PAT each ([below](#-github-cli))              |
 | MCP server tokens, one per server        | `~/.config/devbox/secrets.env`                                       | you, `MCP_TOKEN_<NAME>` each ([below](#-mcp-server-tokens))                 |
-| OMP login                                | `~/.omp/agent/agent.db`                                              | you, once, `/login` in `omp` ([below](#omp))                                |
 | Claude Code login                        | `~/.claude/.credentials.json`                                        | you, once, `/login` in `claude` ([below](#claude-code))                     |
+| OMP login                                | `~/.omp/agent/agent.db`                                              | you, once, `/login` in `omp` ([below](#omp))                                |
 | Codex login                              | `~/.codex/auth.json`                                                 | you, once, `codex login --device-auth` ([below](#codex))                    |
 | Model API keys (optional)                | `~/.config/devbox/secrets.env`                                       | you, only for providers you use by key                                      |
 | GitHub App credentials, one per identity | the directory the identity's `app` field names                       | you, `app-id` + `app.pem` at mode 600 ([Git](git.md#devbox-git-credential)) |
@@ -135,7 +135,7 @@ variable.
 
 ### Agent sessions use the App
 
-In an agent session (`GIT_CONFIG_GLOBAL` points at `agent.gitconfig`, which only the `omp`/`claude`/`codex` launchers
+In an agent session (`GIT_CONFIG_GLOBAL` points at `agent.gitconfig`, which only the `claude`/`omp`/`codex` launchers
 set), a command about **one repository** uses that repository's App installation token from
 `devbox-git-credential token <owner>/<repo>` — the same token agent git pushes with, so PRs and comments carry the bot
 author like the commits do.
@@ -276,6 +276,14 @@ Every agent logs in with a subscription, not an API key. Each login lives on the
 readable by any agent on the box — the same blast radius as `secrets.env`. If the box is compromised, revoke it at the
 provider and log in again.
 
+### Claude Code
+
+Run `claude` in a pane and follow `/login` (open the printed URL in a laptop browser, paste the code back). The credentials land in `~/.claude/.credentials.json`; `bootstrap`
+lists the login as outstanding until that file exists.
+
+`claude-launcher` unsets `ANTHROPIC_API_KEY` for Claude's process tree: Claude would otherwise bill such a key instead
+of the subscription. A `claude` started by absolute path, bypassing the launcher, would see it.
+
 ### OMP
 
 Run `omp` in a pane and `/login` (or `omp login <provider>` from a shell) and follow the provider's prompts. The
@@ -284,14 +292,6 @@ only for a provider you deliberately use by key.
 
 Already logged in on the laptop? Copy that login over instead: `omp auth export | ssh devbox omp auth import -`. It
 carries every credential the laptop's OMP holds, API keys included, so the Devbox then holds all of them.
-
-### Claude Code
-
-Run `claude` in a pane and `/login`, the same way. The credentials land in `~/.claude/.credentials.json`; `bootstrap`
-lists the login as outstanding until that file exists.
-
-`claude-launcher` unsets `ANTHROPIC_API_KEY` for Claude's process tree: Claude would otherwise bill such a key instead
-of the subscription. A `claude` started by absolute path, bypassing the launcher, would see it.
 
 ### Codex
 

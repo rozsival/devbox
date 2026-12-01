@@ -4,7 +4,7 @@
 > `Dockerfile` and is verified — upstream's checksum file, else GitHub's recorded asset digest, else a signed package
 > repository. The one download pinned by tag only is nvm's installer (fetched over TLS; upstream publishes no checksum
 > file or asset digest for it), and nvm then checks Node against nodejs.org's `SHASUMS256.txt`. This page covers the
-> pinned versions, where each tool lives, the agents (OMP, Claude Code, Codex, Moshi), their MCP server tokens, skills
+> pinned versions, where each tool lives, the agents (Claude Code, OMP, Codex, Moshi), their MCP server tokens, skills
 > and browser automation, and how to add a tool.
 
 **Related:** [Installation](installation.md) · [Docker](docker.md) · [Secrets](secrets.md) ·
@@ -78,8 +78,8 @@ upstream renamed. After a merge: `./bin/devbox deploy <workstation> --start` (th
 | `/usr/local/bin`                           | Default _non-interactive_ SSH `PATH`; `herdr` needs it since non-interactive SSH uses only a pre-existing compatible binary and never installs.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `/opt/nvm` + `/opt/corepack`               | Not `~/.nvm`: `/home/dev`'s bind mount would shadow anything the image installs there. `node`, `npm`, `npx`, `corepack`, `pnpm` symlink into `/usr/local/bin` to resolve without a login shell.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `/opt/rustup` + `/opt/cargo` + `/opt/ruby` | Same reason as `/opt/nvm`; owned by `dev`, so `rustup target add`, `cargo install` and `gem install` work until the next rebuild. Ruby's binaries symlink into `/usr/local/bin`; the rustup proxies get `sh` wrappers there instead, defaulting `RUSTUP_HOME`/`CARGO_HOME`, which a proxy otherwise reads as the empty `~/.rustup`/`~/.cargo`. `home/.bashrc.d/devbox.sh` exports both and puts `/opt/cargo/bin` and `/opt/ruby/bin` on `PATH` for what `cargo install`/`gem install` add.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `~/.local/bin`                             | OMP, Claude Code (`~/.local/bin/claude`, a symlink into `~/.local/share/claude/versions`), Codex (`~/.local/bin/codex`, a symlink into `~/.codex/packages/standalone`) and `moshi-hook`, installed by `bootstrap` rather than baked in, so `omp update`, Claude's auto-update, `codex update` and `moshi-hook update` work without a rebuild. Also `devbox-gh-token`, the per-directory GitHub token resolver ([Secrets](secrets.md#-github-cli)), `mcp-token`, the agents' MCP server header helper ([below](#-mcp-server-tokens)), and `wt-herdr` ([below](#worktrees-in-herdr)).                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `~/.local/libexec/devbox-agent`            | The agent launchers (`omp-launcher`, `claude-launcher`, `codex-launcher`, and the `agent-launch` body they share), the `gh` shim, and two git-fencing scripts (`devbox-git-credential`, `devbox-git-no-ssh`), plus `omp`, `claude` and `codex` symlinks to the launchers. `home/.bashrc.d/devbox.sh` puts it first on every Devbox shell's `PATH`, shadowing `gh`, `omp`, `claude` and `codex`; a launcher does likewise for its own process tree on the laptop (`./bin/devbox agent install`, where the `omp`/`claude`/`codex` symlinks sit in a `launchers/` subdirectory of their own). `home/.bash_profile` re-asserts that order for login shells, where the distro's `~/.profile` prepends `~/.local/bin` _after_ sourcing `~/.bashrc` and would otherwise put the real binaries in front. Its `fenced/` subdirectory holds the `git` shim, on agent sessions' `PATH` only, on both machines ([Git Identities](git.md#children-with-a-filtered-environment)). See [Git Identities](git.md#-agent-sessions). |
+| `~/.local/bin`                             | Claude Code (`~/.local/bin/claude`, a symlink into `~/.local/share/claude/versions`), OMP, Codex (`~/.local/bin/codex`, a symlink into `~/.codex/packages/standalone`) and `moshi-hook`, installed by `bootstrap` rather than baked in, so `omp update`, Claude's auto-update, `codex update` and `moshi-hook update` work without a rebuild. Also `devbox-gh-token`, the per-directory GitHub token resolver ([Secrets](secrets.md#-github-cli)), `mcp-token`, the agents' MCP server header helper ([below](#-mcp-server-tokens)), and `wt-herdr` ([below](#worktrees-in-herdr)).                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `~/.local/libexec/devbox-agent`            | The agent launchers (`claude-launcher`, `omp-launcher`, `codex-launcher`, and the `agent-launch` body they share), the `gh` shim, and two git-fencing scripts (`devbox-git-credential`, `devbox-git-no-ssh`), plus `claude`, `omp` and `codex` symlinks to the launchers. `home/.bashrc.d/devbox.sh` puts it first on every Devbox shell's `PATH`, shadowing `gh`, `claude`, `omp` and `codex`; a launcher does likewise for its own process tree on the laptop (`./bin/devbox agent install`, where the `claude`/`omp`/`codex` symlinks sit in a `launchers/` subdirectory of their own). `home/.bash_profile` re-asserts that order for login shells, where the distro's `~/.profile` prepends `~/.local/bin` _after_ sourcing `~/.bashrc` and would otherwise put the real binaries in front. Its `fenced/` subdirectory holds the `git` shim, on agent sessions' `PATH` only, on both machines ([Git Identities](git.md#children-with-a-filtered-environment)). See [Git Identities](git.md#-agent-sessions). |
 | `/usr/local/lib/docker/cli-plugins`        | Home for `docker compose`/`docker buildx` as CLI plugins; only the client ships in the image, the daemon is the host's rootless `dev` daemon ([below](#-project-containers)).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 
 ## 🐳 Project containers
@@ -95,38 +95,41 @@ devbox-ports            # mirrors published ports onto 127.0.0.1
 > [!IMPORTANT]
 > Keep `DOCKER_CLI_VERSION` equal to the host daemon's — compose refuses an API newer than its server.
 
-## 🤖 OMP
+## 🧠 Claude Code
 
 ```bash
-omp                 # TUI
-omp --version
-omp update          # updates ~/.local/bin/omp in place; no image rebuild
+claude                  # TUI, through the agent launcher
+claude --version
+claude update           # updates ~/.local/bin/claude; it also auto-updates in the background
 ```
 
-From the workstation, `./bin/devbox update` runs `omp update`, `claude update`, `codex update` and `hook --update` in one
+Claude Code is the primary agent; [OMP](#-omp) and [Codex](#-codex) each get a launcher, the git fence, a guardrail
+and the agent context too. From the workstation, `./bin/devbox update` runs `omp update`, `claude update`, `codex update` and `hook --update` in one
 go ([CLI](cli.md#devbox-update)).
 
-`omp` on the `PATH` is the agent launcher, not the binary; `omp update` passes through to the real install it shadows,
-which is why the launcher survives an update. See [Git Identities](git.md#updates-omp-update-claude-update).
+`bootstrap` installs it with the native installer (`curl -fsSL https://claude.ai/install.sh | bash`), which verifies its
+download against its own manifest's checksum, when `~/.local/bin/claude` is absent; it carries no `ARG` pin, because
+it updates itself on the bind mount. `claude`
+on the `PATH` is `~/.local/libexec/devbox-agent/claude` → `claude-launcher`, so every session commits and pushes as the
+identity's bot ([Git Identities](git.md#-agent-sessions)); `claude update` passes through to the real install.
 
-`bootstrap` installs the binary when `~/.local/bin/omp` is absent — straight from the latest GitHub release, not through
-`omp.sh/install.sh`, which downloads the same asset and installs it unchecked. The release API's `digest` (the SHA-256
-GitHub records for the asset) is checked first, and the file is renamed into place only then. Every `bootstrap`, with
-OMP installed or not, first deletes any `~/.local/bin/.omp.??????` temp file older than 5 minutes: a killed run leaves
-its temp file behind, while a live download writes at least every ~40 s (10 s connect timeout plus the 30 s stall
-window), so a concurrent `bootstrap`'s download is never swept. The download aborts only when stalled (under 1 KiB/s
-for 30 s), never a slow one. A failed download or check skips OMP and leaves a checklist item; it never stops the rest
-of `bootstrap`.
+One manual step: log in once, from a pane — run `claude` and follow `/login` (open the printed URL in a laptop browser,
+paste the code back). The credentials land in `~/.claude/.credentials.json` on the bind mount and survive rebuilds
+([Secrets](secrets.md#claude-code)); `bootstrap` lists the login as outstanding until that file exists.
+Everything else under `~/.claude` — sessions, memory, credentials — is Claude's own state, never synced from the
+laptop. The one exception is `settings.json`, below.
 
-`~/.omp/agent/config.yml` seeds from `home/.omp/agent/config.yml` only if absent — by `bootstrap` on the Devbox, by
-`./bin/devbox agent install` on the laptop. That file is the one preset the laptop and the Devbox share: model roles,
-theme and feature flags, `secrets: { enabled: true }` obfuscating an API key in the environment
-(`~/.config/devbox/secrets.env` or a project `.env`) before it reaches a provider, and a `bash.patterns` guardrail:
+### Claude Code preset
 
-| Action   | Commands                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `deny`   | Reaching past the agent's scoped tokens: `gh auth token\|login\|…`, an absolute-path `gh`, `env -u`, unsetting or reassigning `GIT_CONFIG_GLOBAL`, `GIT_SSH_COMMAND`, `GH_CONFIG_DIR`, `GIT_TERMINAL_PROMPT`, keychain reads, `gh secret`/`variable`/`repo delete`. History rewrites: `--no-verify`, force push. Vercel/Neon project deletion, `api -X DELETE`, `vercel tokens create`, `neon api-keys create`.                                                                                 |
-| `prompt` | `env -i` (this repo's smoke tests use it), `op`, `gcloud`, `terraform apply`. Every Vercel/Neon write: deploys (bare `vercel`, `vercel <path>`, any pinned `vercel@<v>`, `--prod`, `deploy`), `promote`/`rollback`, `env add\|rm\|pull`, `link`, `login`, `sandbox`, `api` with a method or body, and the rest by verb (`add`, `create`, `delete`, `update`, `set`, `reset`, …); plus the Neon commands that hand out the database password (`connection-string`, `psql`, `credentials reveal`) |
+`home/.claude/settings.json` is the Claude Code preset the laptop and the Devbox share: `model` (`opus`),
+`autoMemoryEnabled: false` ([below](#no-agent-memory)), `disableClaudeAiConnectors` and the agent guardrail as
+`permissions.deny` / `permissions.ask` rules, written as `Bash(<pattern>)`. OMP's preset carries the same rules as
+`bash.patterns` and Codex's guardrail the same categories as execpolicy rules:
+
+| Action                        | Commands                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `deny`                        | Reaching past the agent's scoped tokens: `gh auth token\|login\|…`, an absolute-path `gh`, `env -u`, unsetting or reassigning `GIT_CONFIG_GLOBAL`, `GIT_SSH_COMMAND`, `GH_CONFIG_DIR`, `GIT_TERMINAL_PROMPT`, keychain reads, `gh secret`/`variable`/`repo delete`. History rewrites: `--no-verify`, force push. Vercel/Neon project deletion, `api -X DELETE`, `vercel tokens create`, `neon api-keys create`.                                                                                 |
+| `prompt` (Claude Code: `ask`) | `env -i` (this repo's smoke tests use it), `op`, `gcloud`, `terraform apply`. Every Vercel/Neon write: deploys (bare `vercel`, `vercel <path>`, any pinned `vercel@<v>`, `--prod`, `deploy`), `promote`/`rollback`, `env add\|rm\|pull`, `link`, `login`, `sandbox`, `api` with a method or body, and the rest by verb (`add`, `create`, `delete`, `update`, `set`, `reset`, …); plus the Neon commands that hand out the database password (`connection-string`, `psql`, `credentials reveal`) |
 
 Vercel and Neon reads — `ls`, `inspect`, `logs`, `env ls`, `branches list`, `api` GETs — match nothing and stay with the
 session's mode. Each of their rules comes in two forms, `*<cli> <verb>*` and `*<cli> * <verb>*`, so the global binary, a
@@ -139,58 +142,11 @@ such a word (`grep -rn vercel . | grep -v settings.json`; for `vc`, any word end
 `--help` for a write subcommand and on `sandbox list`. Writes are matched by verb rather than per resource, so a new
 resource is covered and a new verb is not.
 
-The installers never overwrite your edits; an existing file without a `bash:` block is reported by both so you can
-copy the block in. A project's own `bash.patterns` replaces this list entirely — arrays don't merge across settings
-layers. What it does and does not stop: [Security Model](security.md#-accepted-limits).
+Bare `op`, `gcloud` and `vercel` need no separate rules here, unlike OMP's list: Claude's `Bash(op *)` also
+matches bare `op`, so `op *` and `gcloud *` are one rule each, `*vercel token *` covers `*vercel token`, and
+`Bash(*vercel)` covers bare `vercel` (likewise for `vc`).
 
-Local workstation-served models are opt-in: copy your model-serving repo's `harnesses/omp.yml` into
-`~/.omp/agent/models.yml`, pointing the provider `baseUrl` at the workstation's Tailscale address.
-
-`home/.omp/agent/config.yml` is the one preset. Change it there, commit, and apply it to both machines:
-
-```bash
-./bin/devbox sync omp              # repo preset → laptop and devbox:~/.omp/agent/config.yml
-./bin/devbox sync omp devbox-2     # a different ~/.ssh/config host
-```
-
-A setting changed in OMP on the laptop lands in the laptop's live file only: copy it over `home/.omp/agent/config.yml`
-(`make fmt`) and commit first, or `sync omp` replaces it. Only `config.yml` moves; `agent.db`, `history.db`,
-`sessions/`, `memories/` and `models.yml` stay per-machine, untouched. Each machine keeps the replaced file as
-`config.yml.bak`; a running session needs a restart for the new preset.
-
-> [!WARNING]
-> A preset without a top-level `bash:` block is refused — it would silently replace each machine's seeded guardrail —
-> unless you pass `--allow-unguarded`.
-
-## 🧠 Claude Code
-
-```bash
-claude                  # TUI; same agent git override as omp
-claude --version
-claude update           # updates ~/.local/bin/claude; it also auto-updates in the background
-```
-
-`bootstrap` installs it with the native installer (`curl -fsSL https://claude.ai/install.sh | bash`), which verifies its
-download against its own manifest's checksum, when `~/.local/bin/claude` is absent; like OMP it carries no `ARG` pin,
-because it updates itself on the bind mount. `claude`
-on the `PATH` is `~/.local/libexec/devbox-agent/claude` → `claude-launcher`, so every session commits and pushes as the
-identity's bot, exactly like an `omp` session ([Git Identities](git.md#-agent-sessions)).
-
-One manual step: log in once, from a pane — run `claude` and follow `/login` (open the printed URL in a laptop browser,
-paste the code back). The credentials land in `~/.claude/.credentials.json` on the bind mount and survive rebuilds
-([Secrets](secrets.md#claude-code)); `bootstrap` lists the login as outstanding until that file exists.
-Everything else under `~/.claude` — sessions, memory, credentials — is Claude's own state, never synced from the
-laptop. The one exception is `settings.json`, below.
-
-### Claude Code preset
-
-`home/.claude/settings.json` is the Claude Code counterpart of the OMP preset: `model` (`opus`) and `permissions.deny`
-/ `permissions.ask` rules that mirror the OMP `bash.patterns` guardrail, with the same deny/prompt split
-as [the table above](#-omp), written as `Bash(<pattern>)`. OMP's `op *` plus bare `op` and `gcloud *` plus bare
-`gcloud` are one rule each, because Claude's `Bash(op *)` also matches bare `op`; for the same reason `*vercel token *`
-covers `*vercel token`, and `Bash(*vercel)` covers bare `vercel` (likewise for `vc`).
-
-Unlike OMP's `config.yml`, `~/.claude/settings.json` has other writers — `moshi-hook` and IDE integrations add `hooks`
+`~/.claude/settings.json` has other writers — `moshi-hook` and IDE integrations add `hooks`
 and `statusLine`, Claude itself writes `model` (`/model`) and rules (`/permissions`) — so the preset is _merged_, never
 copied: `jq -s '.[0] * .[1]'` of the live file and the preset (`cli/lib/claude_settings.sh`). Every key the preset does
 not set stays; the keys it sets take its value; arrays, the rule lists, are replaced whole, so a rule removed from the
@@ -224,19 +180,70 @@ same servers are often both, at different URLs (a self-hosted server's tailnet p
 address as the connector), and Claude Code hides a connector only when a configured server has the same URL, so without
 it both load. Chats in the Claude apps keep the connectors.
 
-What differs from OMP's guardrail, and what it does and does not stop: [Security Model](security.md#command-allowlists-are-a-guardrail-not-a-control).
+How it differs from OMP's and Codex's guardrails, and what it does and does not stop: [Security Model](security.md#command-allowlists-are-a-guardrail-not-a-control).
 
 > [!NOTE]
 > An `ANTHROPIC_API_KEY` in the environment never reaches Claude: `claude-launcher` unsets it, so Claude always runs on
 > the `/login` subscription rather than billing the key ([Secrets](secrets.md#claude-code)).
 
 The container is the sandbox, so bypass-permission mode (`claude --dangerously-skip-permissions`) is the same call here
-as it is for `omp`: it reaches the project tree, the internet and the rootless project daemon, never the host.
+as it is for `omp` and `codex`: it reaches the project tree, the internet and the rootless project daemon, never the host.
+
+## 🤖 OMP
+
+OMP is the secondary agent, set up on both machines like Claude Code.
+
+```bash
+omp                 # TUI
+omp --version
+omp update          # updates ~/.local/bin/omp in place; no image rebuild
+```
+
+`omp` on the `PATH` is the agent launcher, not the binary; `omp update` passes through to the real install it shadows,
+which is why the launcher survives an update. See [Git Identities](git.md#updates-omp-update-claude-update).
+
+`bootstrap` installs the binary when `~/.local/bin/omp` is absent — straight from the latest GitHub release, not through
+`omp.sh/install.sh`, which downloads the same asset and installs it unchecked. The release API's `digest` (the SHA-256
+GitHub records for the asset) is checked first, and the file is renamed into place only then. Every `bootstrap`, with
+OMP installed or not, first deletes any `~/.local/bin/.omp.??????` temp file older than 5 minutes: a killed run leaves
+its temp file behind, while a live download writes at least every ~40 s (10 s connect timeout plus the 30 s stall
+window), so a concurrent `bootstrap`'s download is never swept. The download aborts only when stalled (under 1 KiB/s
+for 30 s), never a slow one. A failed download or check skips OMP and leaves a checklist item; it never stops the rest
+of `bootstrap`.
+
+`~/.omp/agent/config.yml` seeds from `home/.omp/agent/config.yml` only if absent — by `bootstrap` on the Devbox, by
+`./bin/devbox agent install` on the laptop. That file is the one preset the laptop and the Devbox share: model roles,
+theme and feature flags, `secrets: { enabled: true }` obfuscating an API key in the environment
+(`~/.config/devbox/secrets.env` or a project `.env`) before it reaches a provider, and the agent guardrail as
+`bash.patterns` — the same rules as [the Claude Code preset's](#claude-code-preset), in the same glob syntax.
+
+The installers never overwrite your edits; an existing file without a `bash:` block is reported by both so you can
+copy the block in. A project's own `bash.patterns` replaces this list entirely — arrays don't merge across settings
+layers. What it does and does not stop: [Security Model](security.md#-accepted-limits).
+
+Local workstation-served models are opt-in: copy your model-serving repo's `harnesses/omp.yml` into
+`~/.omp/agent/models.yml`, pointing the provider `baseUrl` at the workstation's Tailscale address.
+
+`home/.omp/agent/config.yml` is the one preset. Change it there, commit, and apply it to both machines:
+
+```bash
+./bin/devbox sync omp              # repo preset → laptop and devbox:~/.omp/agent/config.yml
+./bin/devbox sync omp devbox-2     # a different ~/.ssh/config host
+```
+
+A setting changed in OMP on the laptop lands in the laptop's live file only: copy it over `home/.omp/agent/config.yml`
+(`make fmt`) and commit first, or `sync omp` replaces it. Only `config.yml` moves; `agent.db`, `history.db`,
+`sessions/`, `memories/` and `models.yml` stay per-machine, untouched. Each machine keeps the replaced file as
+`config.yml.bak`; a running session needs a restart for the new preset.
+
+> [!WARNING]
+> A preset without a top-level `bash:` block is refused — it would silently replace each machine's seeded guardrail —
+> unless you pass `--allow-unguarded`.
 
 ## 🔷 Codex
 
 ```bash
-codex                   # TUI; same agent git override as omp
+codex                   # TUI, through the agent launcher
 codex --version
 codex update            # updates the standalone install in place; no image rebuild
 codex login --device-auth   # the one-time login, below
@@ -245,12 +252,12 @@ codex login --device-auth   # the one-time login, below
 `bootstrap` installs it with OpenAI's standalone installer
 (`curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh`) when `~/.local/bin/codex` is absent.
 The installer verifies its downloads against the release's SHA-256 digests itself, so it runs as published, like
-Claude's. Like OMP and Claude it carries no `ARG` pin, because it updates itself on the bind mount: `~/.local/bin/codex`
+Claude's. Like Claude Code and OMP it carries no `ARG` pin, because it updates itself on the bind mount: `~/.local/bin/codex`
 is a symlink into `~/.codex/packages/standalone`, which the installer and `codex update` re-point at every release. A
 failed install skips Codex and leaves a checklist item; it never stops the rest of `bootstrap`.
 
 `codex` on the `PATH` is `~/.local/libexec/devbox-agent/codex` → `codex-launcher`, so every session commits and pushes
-as the identity's bot, exactly like an `omp` session ([Git Identities](git.md#-agent-sessions)); `codex update` passes
+as the identity's bot, exactly like a `claude` session ([Git Identities](git.md#-agent-sessions)); `codex update` passes
 through to the real install. The symlink never lives in `~/.local/bin`, because the installer re-points `codex` there.
 On the laptop `./bin/devbox agent install` links the launcher as `launchers/codex`; Codex itself may come from the
 standalone installer or Homebrew (`brew install --cask codex`).
@@ -268,8 +275,9 @@ state, never synced from the laptop; there is no `devbox sync codex`.
 
 ### Codex guardrail
 
-`home/.codex/rules/devbox.rules` is the Codex counterpart of the OMP and Claude Code guardrails: Codex execpolicy rules
-(Starlark `prefix_rule`, decisions `forbidden` and `prompt`) covering the same categories as [the table above](#-omp).
+`home/.codex/rules/devbox.rules` is the Codex counterpart of the Claude Code and OMP guardrails: Codex execpolicy rules
+(Starlark `prefix_rule`, decisions `forbidden` and `prompt`) covering the same categories as
+[the table above](#claude-code-preset).
 Forbidden: the human `gh` login (`gh auth token|login|…`, an absolute-path `gh`), `env -u`/`unset` of the fence exports,
 keychain reads, `gh repo delete`/`secret`/`variable`/`api -X DELETE`, `terraform destroy`, force pushes, `--no-verify`,
 `docker system prune` and `docker volume rm`, Vercel/Neon project deletion and token or API-key minting. Prompting:
@@ -287,9 +295,9 @@ make lint                  # loads it with `codex execpolicy check` (when codex 
 ./bin/devbox deploy <workstation> && ssh <workstation> 'cd ~/devbox && ./bin/devbox bootstrap'   # devbox
 ```
 
-It is coarser than OMP's globs. A prefix rule sees only the start of the argument list, so a flag later in the line, an
+It is coarser than the Claude Code and OMP globs. A prefix rule sees only the start of the argument list, so a flag later in the line, an
 assignment (`GIT_CONFIG_GLOBAL=x git push`, `export …`) or a `bash -lc` script that is not a plain chain of words falls
-past it; and where OMP gates Vercel and Neon verb by verb, every invocation of either CLI prompts here, reads included.
+past it; and where Claude Code and OMP gate Vercel and Neon verb by verb, every invocation of either CLI prompts here, reads included.
 What it does and does not stop: [Security Model](security.md#command-allowlists-are-a-guardrail-not-a-control).
 
 ### Codex sandbox
@@ -300,7 +308,7 @@ system configuration layer: root-owned, outside the bind mount and the lowest-pr
 `sandbox_mode = "danger-full-access"`. Codex's Linux sandbox is bubblewrap, which needs a user namespace that Docker's
 default seccomp profile refuses without `CAP_SYS_ADMIN` — and the container runs with `cap_drop: ALL` and
 `no-new-privileges` — so left at its default every sandboxed command would fail. The container is the sandbox, as it is
-for `omp` and `claude`. Approvals keep their default (`on-request`), and the rules above still prompt and forbid.
+for `claude` and `omp`. Approvals keep their default (`on-request`), and the rules above still prompt and forbid.
 
 The link points into the read-only `container/` bind mount, so editing the file is live without a rebuild; one rebuild
 is needed once to create the link, and `doctor host` fails until `/etc/codex/config.toml` exists. The laptop writes no
@@ -345,8 +353,8 @@ per-machine state.
 
 | Agent       | Setting                                                        | Applied by                                                                     |
 | ----------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| OMP         | `memory.backend: 'off'` in `home/.omp/agent/config.yml`        | `sync omp`                                                                     |
 | Claude Code | `autoMemoryEnabled: false` in `home/.claude/settings.json`     | `sync claude`                                                                  |
+| OMP         | `memory.backend: 'off'` in `home/.omp/agent/config.yml`        | `sync omp`                                                                     |
 | Codex       | `[features] memories = false` in `container/codex-config.toml` | the image's `/etc/codex/config.toml` (Devbox); `bootstrap` and `agent install` |
 
 Codex's system layer is outranked by `~/.codex/config.toml`, and the laptop has no system layer at all (`/etc/codex`
@@ -481,8 +489,8 @@ and no directory is created).
 | Piece                       | Where it lives                             | What breaks without it                |
 | --------------------------- | ------------------------------------------ | ------------------------------------- |
 | `moshi-hook` binary         | `~/.local/bin` (bind mount, self-updating) | Everything below                      |
-| OMP extension               | `~/.omp/agent/extensions/moshi-hooks.ts`   | No OMP lifecycle events emitted       |
 | Claude Code hooks           | `hooks` in `~/.claude/settings.json`       | No Claude lifecycle events emitted    |
+| OMP extension               | `~/.omp/agent/extensions/moshi-hooks.ts`   | No OMP lifecycle events emitted       |
 | Codex hooks                 | `~/.codex/hooks.json`                      | No Codex lifecycle events emitted     |
 | Daemon (`moshi-hook serve`) | Started by `container/entrypoint.sh`       | Events go nowhere; socket silence     |
 | Pairing                     | One manual `moshi-hook pair --token`       | Daemon runs, sends nothing to a phone |
@@ -794,7 +802,7 @@ unmounted; nesting is impossible: rootless docker needs setuid helpers `newuidma
 No — the image rebuilds from scratch; `/home/dev` is a host bind mount, untouched. Only things installed _into the
 image_ disappear.
 
-### Why are `omp`, Claude Code, Codex and `moshi-hook` not pinned in the image?
+### Why are Claude Code, `omp`, Codex and `moshi-hook` not pinned in the image?
 
 So updates work without a rebuild: `bootstrap` installs each into `~/.local/bin` only if absent, never overwriting an
 install already there — a build-time pin would be shadowed on `PATH` and falsified by self-update anyway.

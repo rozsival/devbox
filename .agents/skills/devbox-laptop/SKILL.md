@@ -1,6 +1,6 @@
 ---
 name: devbox-laptop
-description: Sets up and checks the laptop side of the Devbox - bash >= 4.2 (brew install bash) for the generated ./bin/devbox, private keys only in 1Password, one id_<slug>.pub/signing_<slug>.pub pair per identity in ~/.ssh (plus the fixed Devbox key), the identity registry at ~/.config/devbox/identities.conf, ~/.ssh/config that selects keys through the 1Password agent, gitconfigs signing through op-ssh-sign, the agent git override (./bin/devbox agent install - omp, claude and codex launchers and their PATH line, gh shim, credential helper, rendered agent gitconfigs, Codex guardrail rules), one fine-grained PAT per identity in ~/.config/devbox/secrets.env, the GitHub App credentials, and ./bin/devbox doctor laptop as the acceptance test. Use this whenever someone is onboarding a new laptop or Mac, asks where a key, token or config file lives on the laptop, wants OMP, Claude Code or Codex on the laptop to stop using their identity, finds a private key on disk, sees commits Unverified on GitHub, is adding a new account to the registry, or gets a Devbox doctor laptop warning.
+description: Sets up and checks the laptop side of the Devbox - bash >= 4.2 (brew install bash) for the generated ./bin/devbox, private keys only in 1Password, one id_<slug>.pub/signing_<slug>.pub pair per identity in ~/.ssh (plus the fixed Devbox key), the identity registry at ~/.config/devbox/identities.conf, ~/.ssh/config that selects keys through the 1Password agent, gitconfigs signing through op-ssh-sign, the agent git override (./bin/devbox agent install - claude, omp and codex launchers and their PATH line, gh shim, credential helper, rendered agent gitconfigs, Codex guardrail rules), one fine-grained PAT per identity in ~/.config/devbox/secrets.env, the GitHub App credentials, and ./bin/devbox doctor laptop as the acceptance test. Use this whenever someone is onboarding a new laptop or Mac, asks where a key, token or config file lives on the laptop, wants Claude Code, OMP or Codex on the laptop to stop using their identity, finds a private key on disk, sees commits Unverified on GitHub, is adding a new account to the registry, or gets a Devbox doctor laptop warning.
 ---
 
 # Devbox laptop
@@ -106,8 +106,8 @@ signature for <email>` with the _signing_ key's fingerprint.
 ./bin/devbox agent install
 ```
 
-Installs the Devbox's bootstrap override, from `home/` templates: `agent-launch` with `omp-launcher`,
-`claude-launcher` and `codex-launcher` (`~/.local/libexec/devbox-agent/launchers/{omp,claude,codex}` → their launcher), `gh`
+Installs the Devbox's bootstrap override, from `home/` templates: `agent-launch` with `claude-launcher`,
+`omp-launcher` and `codex-launcher` (`~/.local/libexec/devbox-agent/launchers/{omp,claude,codex}` → their launcher), `gh`
 shim, `devbox-git-credential`, `devbox-git-no-ssh`, `devbox-gh-token`, `mcp-token` (an MCP server entry's bearer
 header from `MCP_TOKEN_<NAME>` in `secrets.env`), `wt-herdr` (`wt herdr [-n] <branch>`: a
 worktree from the freshly pulled default branch, opened in herdr, focused unless `-n`/`--no-focus`; `--open`, `--remove`
@@ -128,14 +128,14 @@ come from Homebrew, `brew install --cask codex`) - so add the line it prints,
 The agent gitconfigs are _rendered_ from the registry, not copied: `~/.config/devbox/git/agent.gitconfig`
 plus one `agent-<slug>.gitconfig` per identity claiming a `dir` (all of them - an inherited author is
 written out explicitly, or a tree nested inside another identity's would keep the outer bot), directory
-locked to mode 500 afterwards. Every OMP, Claude Code or Codex session through a shell after gets HTTPS
+locked to mode 500 afterwards. Every Claude Code, OMP or Codex session through a shell after gets HTTPS
 remotes, per-operation tokens, a bot author, no signing, a `gh` with no stored login - shell/IDE on same
 clones keep SSH remote, 1Password agent, signed commits. Re-run after `git pull` touches `home/` or after
 editing `identities.conf`; `devbox doctor laptop` reports drift from a fresh render.
 
-The launchers only cover what resolves `omp`/`claude`/`codex` via PATH - a herdr pane or alias naming the binary
+The launchers only cover what resolves `claude`/`omp`/`codex` via PATH - a herdr pane or alias naming the binary
 by absolute path (`~/.bun/bin/omp`, `~/.local/bin/claude`, `~/.local/bin/codex`) bypasses them, as does an app or IDE that starts
-its own Claude or Codex; use plain `omp`/`claude`/`codex` from a terminal. Proof: `echo $GIT_CONFIG_GLOBAL` prints
+its own Claude or Codex; use plain `claude`/`omp`/`codex` from a terminal. Proof: `echo $GIT_CONFIG_GLOBAL` prints
 `~/.config/devbox/git/agent.gitconfig`; empty means session predates install or bypassed launcher.
 
 `omp update`, `claude update` and `codex update` are safe: the launchers drop their own PATH entries for that subcommand,
@@ -154,8 +154,8 @@ starts, and `dot doctor` flags any difference between the live file and this tem
 a boundary: on the laptop an agent runs as you and can
 still reach your `gh` login or 1Password by other means - `docs/security.md`, accepted limit 7.
 
-It also merges the Claude Code counterpart, `home/.claude/settings.json` (`model` plus `permissions.deny`/`ask` rules
-mirroring the OMP guardrail, written `Bash(<pattern>)`), into `~/.claude/settings.json` when that file is missing or
+It also merges the Claude Code preset, `home/.claude/settings.json` (`model` plus `permissions.deny`/`ask` rules,
+the same guardrail as OMP's, written `Bash(<pattern>)`), into `~/.claude/settings.json` when that file is missing or
 has no `permissions.deny` - a merge (`jq`, needed on the laptop), because `moshi-hook` and IDE integrations write
 `hooks`/`statusLine` there too, with one `settings.json.bak` kept when it changed an existing file. A file that already
 has `permissions.deny` is left alone; invalid JSON is listed as a manual step. `./bin/devbox sync claude` re-applies
@@ -166,8 +166,8 @@ these rules; it is the same guardrail, not a boundary - `docs/security.md`.
 The run also rewrites `~/.codex/rules/devbox.rules` from `home/.codex/rules/devbox.rules` - Codex execpolicy rules
 (`forbidden`/`prompt`) for the same categories - on every `agent install`, since the file is ours alone: nothing is
 seeded or merged, and there is no `sync codex`. Codex loads every `*.rules` in `~/.codex/rules` and the strictest match
-wins, so an "always allow" (written to `default.rules`) never lifts a `forbidden`. Prefix rules are coarser than OMP's
-globs - a flag later in the line, an assignment or a non-plain `bash -lc` script falls past them, and every
+wins, so an "always allow" (written to `default.rules`) never lifts a `forbidden`. Prefix rules are coarser than the Claude Code and
+OMP globs - a flag later in the line, an assignment or a non-plain `bash -lc` script falls past them, and every
 Vercel/Neon invocation prompts. The laptop keeps Codex's own macOS Seatbelt sandbox; the Devbox is where it is off
 (`docs/security.md`). To change the rules: edit `home/.codex/rules/devbox.rules`, `make lint`, then `devbox agent
 install`.

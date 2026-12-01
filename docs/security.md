@@ -89,7 +89,7 @@ These are known and deliberate, not gaps to be closed later:
    boundary drops for the Devbox and the project daemon.
 2. **A forwarded agent is open to the whole Devbox while it lasts.** `ssh -A devbox` exposes the 1Password agent
    socket for the connection's lifetime, and the socket belongs to `dev`: every process in the container can use it, not
-   just the shell you forwarded it into. Only agent git is fenced (HTTPS, through the `omp`/`claude`/`codex` launchers,
+   just the shell you forwarded it into. Only agent git is fenced (HTTPS, through the `claude`/`omp`/`codex` launchers,
    which also start each session without `SSH_AUTH_SOCK` — a default, since the socket stays findable under `~/.ssh/agent/`
    (OpenSSH ≥ 10.1)). That directory is on the bind mount, so any project container that bind-mounts `/home/dev`, and
    `dev` on the host, reach the socket as well. And 1Password approves per key and per application, not per use — a key
@@ -160,35 +160,37 @@ An agent's own command allowlist — forbidding `op`, `gcloud` and similar — i
 subverted agent can call the same APIs through an SDK without either binary. The boundary is what each credential can
 do.
 
-`home/.omp/agent/config.yml` ships exactly such a guardrail for OMP, seeded when absent by `bootstrap` and
-`./bin/devbox agent install`: `bash.patterns` that deny `gh auth token|login|…`, an absolute-path `gh` (`*/bin/gh *` —
-past the shim), unsetting or reassigning the launcher's exports (`env -u`, `unset GIT_CONFIG_GLOBAL`, `GH_CONFIG_DIR=…`;
-reading them stays allowed; `env -i` prompts instead, since this repo's own smoke tests use it), keychain reads,
-`gh secret`/`variable`/`repo delete`, `--no-verify` and force pushes, Vercel/Neon project deletion, API `DELETE`s and
-token minting, and prompt for `op`, `gcloud`, `terraform apply` and every Vercel/Neon write, deploy, login or
-database-password read ([Toolchain](toolchain.md#-omp)).
-
-> [!WARNING]
-> `deny` holds even under yolo, but the rules match command text in the `bash` tool only — not `eval`, not a script file
-> — and a project's own `bash.patterns` **replaces** the list (settings arrays never merge), so such a repository has to
-> carry the rules it wants itself.
-
-`home/.claude/settings.json` is the Claude Code counterpart: `permissions.deny` and `permissions.ask` rules, written
-`Bash(<pattern>)`, that mirror the OMP list with the same deny/prompt split (bare `op`/`gcloud`/`vercel` and
-`*vercel token` folded into their `Bash(… *)` or `Bash(*vercel)` rule). Seeded or merged by
-`bootstrap` and `./bin/devbox agent install` when `~/.claude/settings.json` has no `permissions.deny`, re-applied by
-`./bin/devbox sync claude`; merge, not copy, because other tools write that file ([Toolchain](toolchain.md#-claude-code)).
-Claude Code differs from OMP in four ways that matter here:
+`home/.claude/settings.json` ships exactly such a guardrail for Claude Code, the primary agent: `permissions.deny` and
+`permissions.ask` rules, written `Bash(<pattern>)`, that deny `gh auth token|login|…`, an absolute-path `gh`
+(`*/bin/gh *` — past the shim), unsetting or reassigning the launcher's exports (`env -u`, `unset GIT_CONFIG_GLOBAL`,
+`GH_CONFIG_DIR=…`; reading them stays allowed; `env -i` asks instead, since this repo's own smoke tests use it), keychain
+reads, `gh secret`/`variable`/`repo delete`, `--no-verify` and force pushes, Vercel/Neon project deletion, API `DELETE`s
+and token minting, and ask for `op`, `gcloud`, `terraform apply` and every Vercel/Neon write, deploy, login or
+database-password read. Seeded or merged by `bootstrap` and `./bin/devbox agent install` when `~/.claude/settings.json`
+has no `permissions.deny`, re-applied by `./bin/devbox sync claude`; merge, not copy, because other tools write that
+file ([Toolchain](toolchain.md#claude-code-preset)). How Claude Code applies them:
 
 - It splits compound commands (`&&`, `;`, `|`, subshells, `$(...)`) and applies `deny` and `ask` to every subcommand,
   strips wrappers (`timeout`, `nice`, `command`, …) before matching, and matches past leading environment assignments.
   `true && GH_CONFIG_DIR=/tmp/x true`, `command gh auth token` and `/opt/homebrew/bin/gh --version` are all denied.
 - `deny` holds even under `bypassPermissions`.
 - Permission arrays **merge** across settings scopes (user, project, local), so a repository's own
-  `.claude/settings.json` cannot drop these rules the way a project's `bash.patterns` replaces OMP's.
-- Nothing in the preset corresponds to OMP's `secrets.enabled` obfuscation.
+  `.claude/settings.json` cannot drop these rules.
 
-The limits are otherwise the same for OMP and Claude Code: rules match command text, so an interpreter one-liner or a
+`home/.omp/agent/config.yml` is the OMP counterpart: `bash.patterns` with the same rules and the same deny/prompt split
+(bare `op`/`gcloud`/`vercel` and `*vercel token` as rules of their own, which Claude folds into its `Bash(… *)` or
+`Bash(*vercel)` rule), seeded when absent by `bootstrap` and `./bin/devbox agent install`, replaced by
+`./bin/devbox sync omp` ([Toolchain](toolchain.md#-omp)). OMP differs in three ways that matter here, and adds one thing:
+
+- Each pattern is a glob over the command text as written: OMP does not split compound commands, strip wrappers or skip
+  leading assignments the way Claude Code does.
+- A project's own `bash.patterns` **replaces** the list (settings arrays never merge), so such a repository has to carry
+  the rules it wants itself.
+- `deny` holds even under yolo, but the rules match command text in the `bash` tool only — not `eval`, not a script file.
+- `secrets.enabled` obfuscates environment secrets before they reach a provider; nothing in the Claude Code preset
+  corresponds to it.
+
+The limits are otherwise the same for Claude Code and OMP: rules match command text, so an interpreter one-liner or a
 script file walks past them — accepted limit 7 still applies on the laptop.
 
 `home/.codex/rules/devbox.rules` is the Codex counterpart: execpolicy rules (Starlark `prefix_rule`, decision
@@ -199,21 +201,21 @@ script file walks past them — accepted limit 7 still applies on the laptop.
 and `./bin/devbox agent install` rewrite `~/.codex/rules/devbox.rules` on every run, and there is no `sync codex`. Codex
 loads every `*.rules` file in `~/.codex/rules` and the strictest match wins (forbidden over prompt over allow), so an
 "always allow" click, which Codex writes to `default.rules`, never lifts a `forbidden`. Codex's rules are **coarser than
-OMP's globs**:
+the Claude Code and OMP globs**:
 
 - A rule matches only the start of the command's argument list. A flag later in the line (`git push origin main
 --force`), a leading assignment (`GIT_CONFIG_GLOBAL=x git push`, `export GH_CONFIG_DIR=x`) or a `bash -lc` script
   that is not a plain chain of words falls past it; a pinned runner (`npx vercel@39`) does too.
 - So every Vercel and Neon invocation prompts, reads included, and only project deletion and token or API-key minting
-  are forbidden, where OMP and Claude Code gate those CLIs verb by verb.
+  are forbidden, where Claude Code and OMP gate those CLIs verb by verb.
 
 The sandbox is a separate matter. On the Devbox `container/codex-config.toml`, linked by the `Dockerfile` to
 `/etc/codex/config.toml` (Codex's lowest-precedence config layer, root-owned and outside the bind mount), sets
 `sandbox_mode = "danger-full-access"`. Codex's Linux sandbox is bubblewrap, which needs a user namespace; Docker's
 default seccomp profile refuses one without `CAP_SYS_ADMIN`, and this container runs `cap_drop: [ALL]` with
 `no-new-privileges`. Left at its default every sandboxed command fails and Codex asks to rerun it unsandboxed. The
-container is the boundary — OpenAI's own advice for a container that is — and Codex stands on the same footing as OMP and
-Claude Code here, which also run commands unsandboxed. Approvals keep their default, so the rules above still prompt and
+container is the boundary — OpenAI's own advice for a container that is — and Codex stands on the same footing as Claude Code
+and OMP here, which also run commands unsandboxed. Approvals keep their default, so the rules above still prompt and
 forbid. Your own `~/.codex/config.toml` or a `-c`/`--sandbox` flag overrides the layer; it is a default, not a guardrail.
 Codex's shared background server (0.157+) runs every attached session under the environment of whatever started it — the
 desktop app, a bare `~/.local/bin/codex` — so attaching would drop the fence. `codex-launcher` therefore passes

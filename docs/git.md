@@ -18,7 +18,7 @@ any of them; you and an agent session use them differently.
 | Who                                                 | Default identity (everywhere)                                                                                           | A second identity (`~/projects/work/**`, org `your-org`)                                                                  |
 | --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
 | **You** (manual, `ssh -A devbox` or laptop)         | SSH `git@github.com:`, forwarded `id_personal.pub` (the host's plain key), author `Your Name <you@example.com>`, signed | SSH `git@github.com:`, forwarded `id_work.pub` (`ssh -P work` tags it), author `Your Name <you@work.example.com>`, signed |
-| **Agent session** (`omp`/`claude`/`codex` launcher) | HTTPS, token from `devbox-git-credential`, author `your-agent <your-agent@users.noreply.github.com>`, unsigned          | HTTPS, same helper, author `your-app[bot] <00000000+your-app[bot]@users.noreply.github.com>`, unsigned                    |
+| **Agent session** (`claude`/`omp`/`codex` launcher) | HTTPS, token from `devbox-git-credential`, author `your-agent <your-agent@users.noreply.github.com>`, unsigned          | HTTPS, same helper, author `your-app[bot] <00000000+your-app[bot]@users.noreply.github.com>`, unsigned                    |
 
 A `dir` in `identities.conf` picks the identity both ways: `includeIf gitdir:` in your own `~/.gitconfig`, the same
 prefix in `agent.gitconfig`'s `includeIf` for an agent. Exactly one block omits `dir` — that one is the default,
@@ -185,10 +185,10 @@ Without `-A`, a manual `git push` or signed commit fails on purpose — no key t
 
 ## 🤖 Agent sessions
 
-Every agent session — an OMP, Claude Code or Codex process started through its launcher, and everything it shells out
+Every agent session — a Claude Code, OMP or Codex process started through its launcher, and everything it shells out
 to (`gh`, `wt`, `lazygit`, git itself) — runs under five exports the launcher sets for its process tree, before
-`exec`-ing the real binary. All launchers (`omp-launcher`, `claude-launcher`, `codex-launcher` in
-`~/.local/libexec/devbox-agent`, each reached as `omp`/`claude`/`codex` through a symlink) are three lines around one
+`exec`-ing the real binary. All launchers (`claude-launcher`, `omp-launcher`, `codex-launcher` in
+`~/.local/libexec/devbox-agent`, each reached as `claude`/`omp`/`codex` through a symlink) are three lines around one
 shared body, `agent-launch`, so the agents can never drift apart:
 
 | Export                | Value                                  | What it does                            |
@@ -302,7 +302,7 @@ that has it from there) — which is what the updater must replace. The same pas
 `codex update` re-point `~/.local/bin/codex`, which is exactly why no launcher symlink ever lives there. The other
 exports still apply, so a prompt that is literally `update` runs fenced, with a token-less `gh`, not as you.
 
-Belt and braces, because the failure was silent: `omp`, `claude` and `codex` are **symlinks** to their launchers
+Belt and braces, because the failure was silent: `claude`, `omp` and `codex` are **symlinks** to their launchers
 (`~/.local/libexec/devbox-agent/<agent>` on the Devbox, `~/.local/libexec/devbox-agent/launchers/<agent>` on the
 laptop), never files named after the tool. An argv shape the passthrough does not recognise therefore hits omp's own
 refusal to replace a script behind a symlink — a one-line error — instead of a release binary landing on top of the
@@ -429,11 +429,11 @@ bootstraps from:
 
 | Destination                                                                                                             | Installed                                                                                                                                                                                                                                                                                        |
 | ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `~/.local/libexec/devbox-agent`                                                                                         | `agent-launch`, `omp-launcher`, `claude-launcher`, `codex-launcher`, the `gh` shim, `fenced/git` (the `git` shim), `devbox-git-credential`, `devbox-git-no-ssh`                                                                                                                                  |
+| `~/.local/libexec/devbox-agent`                                                                                         | `agent-launch`, `claude-launcher`, `omp-launcher`, `codex-launcher`, the `gh` shim, `fenced/git` (the `git` shim), `devbox-git-credential`, `devbox-git-no-ssh`                                                                                                                                  |
 | `~/.local/bin`                                                                                                          | `devbox-gh-token`, `mcp-token` (MCP server headers, [Toolchain](toolchain.md#-mcp-server-tokens)), `wt-herdr` (`wt herdr <branch>`, [Toolchain](toolchain.md#worktrees-in-herdr))                                                                                                                |
 | `~/.local/libexec/herdr-worktrunk`                                                                                      | the `devbox.worktrunk` herdr plugin behind the `wt herdr` keybindings, linked into herdr ([Toolchain](toolchain.md#keybindings-the-herdr-plugin))                                                                                                                                                |
 | `~/.local/libexec`                                                                                                      | `devbox-identities`                                                                                                                                                                                                                                                                              |
-| `~/.local/libexec/devbox-agent/launchers`                                                                               | `omp`, `claude` and `codex` symlinks to their launchers (the pre-Claude `~/.local/bin/omp` symlink is removed once `omp` resolves through the new directory — until then that link is what keeps `omp` fenced)                                                                                   |
+| `~/.local/libexec/devbox-agent/launchers`                                                                               | `claude`, `omp` and `codex` symlinks to their launchers (the pre-Claude `~/.local/bin/omp` symlink is removed once `omp` resolves through the new directory — until then that link is what keeps `omp` fenced)                                                                                   |
 | `~/.config/devbox/git/`                                                                                                 | `agent*.gitconfig`, rendered from the registry; every file is regenerated each run and the directory is locked read-only afterwards                                                                                                                                                              |
 | `~/.config/devbox/identities.conf`                                                                                      | Never written — the installer names the `cp` command when it is absent (the example validates, so seeding it would author agent commits as `your-agent`)                                                                                                                                         |
 | `~/.config/devbox/secrets.env`                                                                                          | Created from the example if absent and never overwritten either                                                                                                                                                                                                                                  |
@@ -460,7 +460,7 @@ export PATH="$HOME/.local/libexec/devbox-agent/launchers:$PATH"
 ```
 
 Only a launcher's own `PATH` puts the libexec directory itself first — an ordinary shell or IDE never resolves the `gh`
-shim, so your `gh` keeps its OAuth login. Whatever else resolves `omp`/`claude`/`codex` is "the real" one; the
+shim, so your `gh` keeps its OAuth login. Whatever else resolves `claude`/`omp`/`codex` is "the real" one; the
 installer reports which, whether each name resolves to its launcher, and prints the line above as a manual step until
 it does. An agent that is not installed is fine — its launcher waits for it, and until then prints how to install it
 (OMP's points the Devbox at `./bin/devbox bootstrap`, the laptop at the `omp.sh` installer; Codex's names its
@@ -613,12 +613,12 @@ Recognition cue: `./bin/devbox doctor laptop` reports the installed launcher no 
 `omp` symlink stays intact, it is the file behind it that became a ~180 MB binary. Inside a session,
 `echo $GIT_CONFIG_GLOBAL` printing nothing says the same thing.
 
-### Do OMP, Claude Code and Codex sessions commit as the same bot?
+### Do Claude Code, OMP and Codex sessions commit as the same bot?
 
 Yes. All launchers source the same `agent-launch`, so they read the same `agent.gitconfig`, the same credential helper
-and the same `gh` shim: the identity follows the tree a repository sits in, never the agent. Claude Code additionally
-adds its own `Co-Authored-By` trailer to commit messages (its `attribution` setting) — text in the message, not the
-author.
+and the same `gh` shim: the identity follows the tree a repository sits in, never the agent. Claude Code's own `Co-Authored-By` trailer and
+PR credit are off: the preset sets `attribution.commit` and `attribution.pr` to empty strings, since the App's bot
+already marks the work as an agent's.
 
 ### Why does my `claude` run as me on the laptop?
 

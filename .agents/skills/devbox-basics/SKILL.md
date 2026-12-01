@@ -6,7 +6,7 @@ description: Explains how the Devbox works - the container-as-sandbox model, the
 # Devbox basics
 
 `devbox` provisions one Docker container on `<workstation>`: its own unprivileged `sshd`, published only on
-its Tailscale address. Moshi connects straight to it over SSH, running OMP, Claude Code and Codex agents
+its Tailscale address. Moshi connects straight to it over SSH, running Claude Code (primary), OMP and Codex agents
 inside, in herdr panes that survive disconnects. The laptop's herdr does not register it as a saved machine.
 
 **The container is the sandbox.** A bypassed-permission agent reaches the project tree, internet, and a
@@ -87,7 +87,7 @@ fetches - unlike `includeIf gitdir:`, which needs the directory to exist first. 
 
 The Devbox holds no private key for any identity: manual git (pane push, signed commit) borrows the
 laptop's 1Password agent, forwarded per connection with `ssh -A devbox`; agent git never touches it - the
-`omp`/`claude`/`codex` launchers rewrite their git to HTTPS with a repo-scoped token and bot author, unsigned. Agents
+`claude`/`omp`/`codex` launchers rewrite their git to HTTPS with a repo-scoped token and bot author, unsigned. Agents
 write only through each identity's GitHub App (one per identity, personal included); every PAT is read-only,
 so a repo without the App is clone/fetch only. Their `gh` on a repo the App covers uses the same App token,
 so PRs carry the bot author too. Full mechanism: `docs/git.md`, `docs/secrets.md#permissions-per-token`.

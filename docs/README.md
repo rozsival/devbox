@@ -17,7 +17,7 @@ quick start live in the [root README](../README.md).
 | [Connecting](connecting.md)     | Get a shell in the Devbox                                   | Moshi, `ssh devbox`, `devbox shell`, cloning, dev servers                          |
 | [Git identities](git.md)        | Clone repos and commit as the right account                 | Identity registry, manual vs agent git, credential helper, signing, laptop install |
 | [Secrets](secrets.md)           | Place tokens and keys where the right process reads them    | Three layers, `secrets.env`, per-identity `gh` tokens, agent logins, GCP ADC       |
-| [Toolchain](toolchain.md)       | See what is installed and add a tool                        | Pinned versions, install locations, OMP, Claude Code, Codex, Moshi hooks, skills   |
+| [Toolchain](toolchain.md)       | See what is installed and add a tool                        | Pinned versions, install locations, Claude Code, OMP, Codex, Moshi hooks, skills   |
 | [Networking](networking.md)     | Know who can reach the Devbox and how to reach a dev server | `BIND_ADDR`, why UFW cannot help, verifying exposure, port forwarding              |
 | [Docker](docker.md)             | Run a project's containers from inside the Devbox           | Rootless project daemon, path identity, published ports, `devbox-ports`            |
 | [Operations](operations.md)     | Redeploy, back up or troubleshoot a running Devbox          | Redeploy, persistence, backup, health, troubleshooting                             |
