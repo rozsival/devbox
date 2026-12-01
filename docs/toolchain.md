@@ -646,6 +646,14 @@ the worktree; without one the branch stays and `wt` says so. `-f`/`--force` remo
 changes, `-D`/`--force-delete` an unmerged branch. When the workspace being closed is focused, the repository's own
 takes the focus first; when it is the one you typed the command in, it closes once the command has finished.
 
+> [!NOTE]
+> On the Devbox, `--merge` usually needs a forwarded 1Password agent: `wt merge` squashes and rebases, which writes
+> commits, and they sign with your own key, which the container does not hold ([Git](git.md)). Only a pure
+> fast-forward writes none. Type `wt herdr --merge` in an `ssh -A devbox` shell. The plugin's merge popup runs in the
+> herdr server's environment, which has no forwarded agent unless the server was started from an `ssh -A` session, so
+> there the merge stops at the first commit with worktrunk's error. Agent sessions never sign, so their merges fail
+> the same way.
+
 It is `~/.local/bin/wt-herdr`, a worktrunk custom subcommand (any `wt-<name>` on the PATH answers as `wt <name>`),
 installed by `bootstrap` and `./bin/devbox agent install` — a script rather than an `[aliases]` entry, so your own
 `~/.config/worktrunk/config.toml` stays yours.
