@@ -21,6 +21,19 @@ for tool in devbox-gh-token mcp-token wt-herdr; do
   install -m 755 "${TEMPLATE_DIR}/.local/bin/${tool}" "${BIN_DIR}/${tool}"
 done
 
+# The herdr plugin that puts `wt herdr` on keybindings, linked in place: herdr
+# reads the manifest only when linking, so `worktrunk.sh link` relinks a changed
+# one (and links nothing without herdr). The keybindings are yours to add.
+herdr_plugin_dir="${LIBEXEC_DIR}/herdr-worktrunk"
+install -d -m 755 "${herdr_plugin_dir}"
+install -m 644 "${TEMPLATE_DIR}/.local/libexec/herdr-worktrunk/herdr-plugin.toml" "${herdr_plugin_dir}/herdr-plugin.toml"
+install -m 755 "${TEMPLATE_DIR}/.local/libexec/herdr-worktrunk/worktrunk.sh" "${herdr_plugin_dir}/worktrunk.sh"
+if herdr_plugin_out="$("${BASH}" "${herdr_plugin_dir}/worktrunk.sh" link 2>&1)"; then
+  log_success "${herdr_plugin_out}"
+else
+  log_warn "Linking the herdr plugin failed: ${herdr_plugin_out}"
+fi
+
 # `omp`, `claude` and `codex` must shadow the real binaries, from a directory
 # holding nothing else: it goes on your PATH ahead of ~/.local/bin, and anything
 # more in it - the gh shim above all - would shadow your own tools too. Not

@@ -230,6 +230,8 @@ match:
 - `omp`, `claude` and `codex` symlinks to their launchers in `~/.local/libexec/devbox-agent/launchers`
 - `devbox-gh-token`, `mcp-token` (MCP server headers, [Toolchain](toolchain.md#-mcp-server-tokens)) and `wt-herdr`
   (`wt herdr <branch>`) in `~/.local/bin`
+- the `devbox.worktrunk` herdr plugin in `~/.local/libexec/herdr-worktrunk`, linked into herdr (its keybindings are
+  yours to add, [Toolchain](toolchain.md#keybindings-the-herdr-plugin))
 - `~/.config/devbox/git/agent*.gitconfig` (directory left read-only)
 - the identity registry reader (`devbox-identities`)
 - `~/.config/devbox/secrets.env` from template if missing

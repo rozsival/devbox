@@ -1,0 +1,91 @@
+# Installed by container/bootstrap.sh (devbox) and `devbox agent install` (laptop) into
+# ~/.local/libexec/herdr-worktrunk and linked with `worktrunk.sh link` - edit
+# home/.local/libexec/herdr-worktrunk/ in the repo. herdr caches this manifest when the
+# plugin is linked; `worktrunk.sh link` relinks whenever it changed.
+#
+# Each action opens a popup on the focused pane's repository that asks what it needs and
+# runs `wt herdr` (~/.local/bin/wt-herdr), so a keybinding and a typed command do the
+# same thing. Bind them in ~/.config/herdr/config.toml (docs/toolchain.md).
+#
+# herdr's own worktree create and remove - its key, the sidebar menu, Moshi - cannot be
+# intercepted by a plugin, so the two event hooks follow up on them instead: a created
+# worktree gets a pane running `wt herdr --adopt`, a removed one's branch is deleted
+# when it is merged, as `wt remove` would.
+id = "devbox.worktrunk"
+name = "Worktrunk"
+version = "1.1.0"
+min_herdr_version = "0.8.0"
+description = "worktrunk worktrees as herdr workspaces through wt herdr: create from the freshly pulled default branch, switch, remove, merge; herdr's own create and remove followed up"
+platforms = ["linux", "macos"]
+
+# Actions run with this directory as their working directory; popups run in the
+# repository, hence $HERDR_PLUGIN_ROOT there.
+[[actions]]
+id = "create"
+title = "Worktree: create from the freshly pulled default branch"
+contexts = ["workspace", "tab", "pane"]
+command = ["bash", "worktrunk.sh", "action", "create"]
+
+[[actions]]
+id = "switch"
+title = "Worktree: switch (open a worktree or branch as its workspace)"
+contexts = ["workspace", "tab", "pane"]
+command = ["bash", "worktrunk.sh", "action", "switch"]
+
+[[actions]]
+id = "remove"
+title = "Worktree: remove, closing its workspace"
+contexts = ["workspace", "tab", "pane"]
+command = ["bash", "worktrunk.sh", "action", "remove"]
+
+[[actions]]
+id = "merge"
+title = "Worktree: merge into the default branch, then remove"
+contexts = ["workspace", "tab", "pane"]
+command = ["bash", "worktrunk.sh", "action", "merge"]
+
+[[events]]
+on = "worktree.created"
+command = ["bash", "worktrunk.sh", "event", "created"]
+
+[[events]]
+on = "worktree.removed"
+command = ["bash", "worktrunk.sh", "event", "removed"]
+
+[[panes]]
+id = "adopt"
+title = "Set up worktree"
+placement = "split"
+command = ["sh", "-c", "exec bash \"$HERDR_PLUGIN_ROOT/worktrunk.sh\" pane adopt"]
+
+[[panes]]
+id = "create"
+title = "New worktree"
+placement = "popup"
+width = "70%"
+height = 14
+command = ["sh", "-c", "exec bash \"$HERDR_PLUGIN_ROOT/worktrunk.sh\" pane create"]
+
+[[panes]]
+id = "switch"
+title = "Switch worktree"
+placement = "popup"
+width = "90%"
+height = "80%"
+command = ["sh", "-c", "exec bash \"$HERDR_PLUGIN_ROOT/worktrunk.sh\" pane switch"]
+
+[[panes]]
+id = "remove"
+title = "Remove worktree"
+placement = "popup"
+width = "80%"
+height = "60%"
+command = ["sh", "-c", "exec bash \"$HERDR_PLUGIN_ROOT/worktrunk.sh\" pane remove"]
+
+[[panes]]
+id = "merge"
+title = "Merge worktree"
+placement = "popup"
+width = "80%"
+height = "60%"
+command = ["sh", "-c", "exec bash \"$HERDR_PLUGIN_ROOT/worktrunk.sh\" pane merge"]

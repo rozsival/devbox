@@ -141,6 +141,9 @@ These are known and deliberate, not gaps to be closed later:
    app's own, so applying it would need a TOML merge - not done. Those sessions still read `~/.codex/AGENTS.md` (the
    laptop context, which tells an agent with an empty `DEVBOX_ENV` to stop before any git push or `gh` write) and load
    the rules file, but those are instructions and a guardrail, not a fence — only a launcher-started `codex` is fenced.
+   The herdr server is a door of the same kind: it runs what `herdr pane run` types into one of your panes and every
+   plugin command — the `devbox.worktrunk` actions behind the `wt herdr` keybindings among them — in its own
+   environment, which on the laptop is the unfenced shell that started herdr.
 8. **`tailscaled`'s LocalAPI relays to the Tailnet.** `/run/tailscale/tailscaled.sock` is world-accessible (`0666`),
    and its `dial` endpoint has `tailscaled`, as root, open a connection for any local caller. From 1.98 it relays only
    Tailnet routes — a peer, its sshd included — and answers a non-Tailscale address with Dial-Self; before 1.98 it

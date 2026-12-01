@@ -78,7 +78,7 @@ upstream renamed. After a merge: `./bin/devbox deploy <workstation> --start` (th
 | `/usr/local/bin`                           | Default _non-interactive_ SSH `PATH`; `herdr` needs it since non-interactive SSH uses only a pre-existing compatible binary and never installs.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `/opt/nvm` + `/opt/corepack`               | Not `~/.nvm`: `/home/dev`'s bind mount would shadow anything the image installs there. `node`, `npm`, `npx`, `corepack`, `pnpm` symlink into `/usr/local/bin` to resolve without a login shell.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `/opt/rustup` + `/opt/cargo` + `/opt/ruby` | Same reason as `/opt/nvm`; owned by `dev`, so `rustup target add`, `cargo install` and `gem install` work until the next rebuild. Ruby's binaries symlink into `/usr/local/bin`; the rustup proxies get `sh` wrappers there instead, defaulting `RUSTUP_HOME`/`CARGO_HOME`, which a proxy otherwise reads as the empty `~/.rustup`/`~/.cargo`. `home/.bashrc.d/devbox.sh` exports both and puts `/opt/cargo/bin` and `/opt/ruby/bin` on `PATH` for what `cargo install`/`gem install` add.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `~/.local/bin`                             | OMP, Claude Code (`~/.local/bin/claude`, a symlink into `~/.local/share/claude/versions`), Codex (`~/.local/bin/codex`, a symlink into `~/.codex/packages/standalone`) and `moshi-hook`, installed by `bootstrap` rather than baked in, so `omp update`, Claude's auto-update, `codex update` and `moshi-hook update` work without a rebuild. Also `devbox-gh-token`, the per-directory GitHub token resolver ([Secrets](secrets.md#-github-cli)), `mcp-token`, the agents' MCP server header helper ([below](#-mcp-server-tokens)), and `wt-herdr` ([below](#new-worktree-in-herdr)).                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `~/.local/bin`                             | OMP, Claude Code (`~/.local/bin/claude`, a symlink into `~/.local/share/claude/versions`), Codex (`~/.local/bin/codex`, a symlink into `~/.codex/packages/standalone`) and `moshi-hook`, installed by `bootstrap` rather than baked in, so `omp update`, Claude's auto-update, `codex update` and `moshi-hook update` work without a rebuild. Also `devbox-gh-token`, the per-directory GitHub token resolver ([Secrets](secrets.md#-github-cli)), `mcp-token`, the agents' MCP server header helper ([below](#-mcp-server-tokens)), and `wt-herdr` ([below](#worktrees-in-herdr)).                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `~/.local/libexec/devbox-agent`            | The agent launchers (`omp-launcher`, `claude-launcher`, `codex-launcher`, and the `agent-launch` body they share), the `gh` shim, and two git-fencing scripts (`devbox-git-credential`, `devbox-git-no-ssh`), plus `omp`, `claude` and `codex` symlinks to the launchers. `home/.bashrc.d/devbox.sh` puts it first on every Devbox shell's `PATH`, shadowing `gh`, `omp`, `claude` and `codex`; a launcher does likewise for its own process tree on the laptop (`./bin/devbox agent install`, where the `omp`/`claude`/`codex` symlinks sit in a `launchers/` subdirectory of their own). `home/.bash_profile` re-asserts that order for login shells, where the distro's `~/.profile` prepends `~/.local/bin` _after_ sourcing `~/.bashrc` and would otherwise put the real binaries in front. Its `fenced/` subdirectory holds the `git` shim, on agent sessions' `PATH` only, on both machines ([Git Identities](git.md#children-with-a-filtered-environment)). See [Git Identities](git.md#-agent-sessions). |
 | `/usr/local/lib/docker/cli-plugins`        | Home for `docker compose`/`docker buildx` as CLI plugins; only the client ships in the image, the daemon is the host's rootless `dev` daemon ([below](#-project-containers)).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 
@@ -613,29 +613,120 @@ wt list
 > [!TIP]
 > Run `wt switch` directly, not piped: inside `cmd | tail` it runs in a subshell whose `cd` can't reach your shell.
 
-### New worktree in herdr
+### Worktrees in herdr
 
-`wt herdr <branch>` (Devbox and laptop) cuts a worktree from the default branch as it is on the remote right now and
-opens it as its own herdr workspace, focused; `-n`/`--no-focus` leaves the focused pane where it is. Your shell never
-moves:
+`wt herdr` (Devbox and laptop) keeps one herdr workspace per worktree, nested under the repository's own. Your shell
+never moves:
 
 ```bash
-wt herdr feat-login       # pull main, wt switch -c feat-login --no-cd, herdr worktree open --focus
-wt herdr -n feat-login    # same, but herdr worktree open --no-focus
+wt herdr feat-login              # pull main, wt switch -c feat-login --no-cd, herdr worktree open --focus
+wt herdr -n feat-login           # same, but herdr worktree open --no-focus
+wt herdr --open feat-login       # an existing worktree (branch or path) opened as its workspace
+wt herdr --remove                # wt remove the current worktree, close its workspace
+wt herdr --remove -D feat-login  # the same for feat-login, deleting its branch even when unmerged
+wt herdr --merge                 # pull main, wt merge the current worktree into it, remove it, close its workspace
+wt herdr --adopt                 # a worktree herdr's own create made: fresh branch onto pulled main, wt creation hooks
 ```
 
-It stops before changing anything when the default branch's worktree has uncommitted changes (untracked files count),
-when the pull is not a fast-forward, or outside a herdr pane. With the default branch checked out nowhere, it
+Creating stops before changing anything when the default branch's worktree has uncommitted changes (untracked files
+count), when the pull is not a fast-forward, or outside a herdr pane. With the default branch checked out nowhere, it
 fast-forwards the local branch from its upstream instead of pulling. A re-run for a branch that already has a worktree
 only opens it in herdr (the recovery when that step failed); a branch without a worktree is refused. The worktree's `wt`
 hooks run as usual. On the Devbox, which holds no SSH key, the fetch takes the agent sessions' transport for every
 forge host in `identities.conf`, SSH and HTTPS remote URLs alike: HTTPS with a token from `devbox-git-credential`, the
 GitHub App installation token where the App covers the repository, the read-only PAT elsewhere ([Git](git.md)) — no
 forwarded 1Password agent needed. A remote on any other host still goes over SSH. Only the fetch: the fast-forward, the
-worktree and its hooks run under your own `~/.gitconfig`. It is
-`~/.local/bin/wt-herdr`, a worktrunk custom subcommand (any `wt-<name>` on the PATH answers as `wt <name>`), installed by
-`bootstrap` and `./bin/devbox agent install` — a script rather than an `[aliases]` entry, so your own
+worktree and its hooks run under your own `~/.gitconfig`.
+
+`--merge` pulls the same way and refuses the same way, so nothing merges into a stale default branch; it then runs
+`wt merge <default> --no-remove` and a foreground `wt remove`, so the workspace closes only once the worktree is gone
+(it always removes, whatever `[merge]` says in your worktrunk config). `--remove` pulls too, but best effort: a fresh
+default branch is what lets worktrunk see that a squash-merged pull request's branch is integrated and delete it with
+the worktree; without one the branch stays and `wt` says so. `-f`/`--force` removes a worktree with uncommitted
+changes, `-D`/`--force-delete` an unmerged branch. When the workspace being closed is focused, the repository's own
+takes the focus first; when it is the one you typed the command in, it closes once the command has finished.
+
+It is `~/.local/bin/wt-herdr`, a worktrunk custom subcommand (any `wt-<name>` on the PATH answers as `wt <name>`),
+installed by `bootstrap` and `./bin/devbox agent install` — a script rather than an `[aliases]` entry, so your own
 `~/.config/worktrunk/config.toml` stays yours.
+
+#### Keybindings: the herdr plugin
+
+The same installers link a herdr plugin, `devbox.worktrunk`, from `~/.local/libexec/herdr-worktrunk` (template in
+`home/.local/libexec/herdr-worktrunk/`). Each of its four actions opens a popup on the focused pane's repository, asks
+what it needs and runs `wt herdr`, so a keybinding and a typed command behave the same, the Devbox fetch included:
+
+| Action                    | Popup                                                                                                                                                                                                                                                                                 |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `devbox.worktrunk.create` | a branch name, then `wt herdr <branch>`                                                                                                                                                                                                                                               |
+| `devbox.worktrunk.switch` | worktrunk's own picker (`wt switch --branches`: worktrees, then branches), then `wt herdr --open`                                                                                                                                                                                     |
+| `devbox.worktrunk.remove` | a numbered list of linked worktrees, the current one the default, then `wt herdr --remove`; when `wt` refuses uncommitted changes it offers `--force` (worktrunk keeps a backup ref of what it discards; an unmerged branch it keeps rather than refuses, `-D` on the CLI deletes it) |
+| `devbox.worktrunk.merge`  | the same list, then `wt herdr --merge`                                                                                                                                                                                                                                                |
+
+The keybindings are yours to add, since the repo does not manage `~/.config/herdr/config.toml`. These keep herdr's own
+new-worktree key (`prefix+shift+g`, followed up as below) and put the plugin's stricter create beside it:
+
+```toml
+[[keys.command]]
+key = "prefix+shift+c"
+type = "plugin_action"
+command = "devbox.worktrunk.create"
+description = "new worktree (wt herdr)"
+
+[[keys.command]]
+key = "prefix+shift+o"
+type = "plugin_action"
+command = "devbox.worktrunk.switch"
+description = "switch worktree"
+
+[[keys.command]]
+key = "prefix+d"
+type = "plugin_action"
+command = "devbox.worktrunk.remove"
+description = "remove worktree"
+
+[[keys.command]]
+key = "prefix+shift+m"
+type = "plugin_action"
+command = "devbox.worktrunk.merge"
+description = "merge worktree"
+```
+
+Then `herdr server reload-config`. On the Devbox, add them to the container's `~/.config/herdr/config.toml`: Moshi and
+`ssh devbox` attach to the herdr server there, whose keybindings apply. Without keybindings the actions still run as
+`herdr plugin action invoke devbox.worktrunk.<action>`.
+
+#### herdr's own create and remove
+
+A plugin cannot intercept herdr's built-in worktree actions — its new-worktree key, the sidebar's right-click menu,
+Moshi's Control mode, `herdr worktree create` — so the plugin follows up on them through herdr's events instead:
+
+- **`worktree.created`**: a split opens below the new workspace's first pane and runs `wt herdr --adopt` there, focused
+  only when the new workspace is (a menu create; a background one from Moshi never takes the focus). A branch herdr
+  has just cut from the default branch — no upstream, still at its tip, never moved, its worktree untouched — is moved
+  onto the freshly pulled default branch, by fast-forward only and over the Devbox's HTTPS fetch; then worktrunk's
+  creation hooks run (`wt hook pre-start`, `post-start`, `post-switch`), asking for project hook approval in that split.
+  It closes on success and stays up on a failure.
+- **`worktree.removed`**: herdr removes the checkout and always keeps the branch; the plugin runs
+  `wt remove --no-hooks <branch>`, which deletes it when it is merged into the default branch (by content, so a
+  squash-merged pull request counts once the local default branch has it) and keeps it otherwise. Never the default
+  branch, never a branch another worktree still has checked out. worktrunk's remove hooks do not run: the worktree
+  they would run in is gone.
+
+What the built-in create still cannot do is refuse up front: the worktree exists before the plugin hears of it, so a
+dirty default branch or a pull that is not a fast-forward only leaves the new branch where herdr cut it (the split
+says so). Its worktrees also live under herdr's `worktrees.directory` (`~/.herdr/worktrees/<repo>/<branch>`), not
+worktrunk's path template; worktrunk manages them all the same. `wt herdr` and the plugin's create, switch and open
+use `herdr worktree open`, which raises no `worktree.created`, so nothing is set up twice.
+
+herdr reads a plugin's manifest only when linking it, so the installers relink whenever the installed manifest differs
+from the one last linked (`.linked-herdr-plugin.toml` beside it), keeping its enabled state; a plugin with the same id
+registered from anywhere else — a development `herdr plugin link` of the repo — is left alone. Plugin commands run in
+the herdr server's environment, not a pane's: on the laptop that is the shell that started herdr, unfenced, so an agent
+that runs `herdr plugin action invoke` gets your own git identity for the hooks and merge it triggers (the same reach
+`herdr pane run` into one of your panes already gives it, [Security](security.md#%EF%B8%8F-accepted-limits)). Third-party worktrunk plugins
+(herdr-worktrunk, herdr-worktree, trunkr) were evaluated and not adopted: none pulls the default branch before
+creating or fetches over the Devbox's HTTPS transport, and they need fzf, Go or an unlocked `cargo build`.
 
 ## 🧩 Adding a tool
 
