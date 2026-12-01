@@ -7,8 +7,11 @@ doctor_laptop() {
   # Inside an agent session the launcher points git at agent.gitconfig and the
   # SSH fence, and puts the gh shim first on the PATH; this audits your own
   # configuration and calls gh with explicit tokens, so undo all of that.
+  # fenced/ goes too: its git shim re-applies the fence whenever it finds
+  # GIT_CONFIG_GLOBAL unset, so every gitconfig check here read the agent's.
   unset GIT_CONFIG_GLOBAL GIT_SSH_COMMAND GIT_TERMINAL_PROMPT GH_CONFIG_DIR
   PATH=":${PATH}:"
+  PATH="${PATH//:${AGENT_DIR}\/fenced:/:}"
   PATH="${PATH//:${AGENT_DIR}:/:}"
   PATH="${PATH#:}"
   PATH="${PATH%:}"
