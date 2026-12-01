@@ -43,9 +43,9 @@ plugin_state() {
   state="$(herdr plugin list --plugin "${plugin_id}" --json |
     jq -r --arg m "${manifest}" '.result.plugins[0] // empty |
       if .manifest_path != $m then "elsewhere" elif .enabled then "enabled" else "disabled" end')" || {
-    echo unknown
-    return 0
-  }
+      echo unknown
+      return 0
+    }
   case ${state} in
   '') echo unlinked ;;
   enabled | disabled) if cmp -s "${manifest}" "${linked}"; then echo "${state}"; else echo stale; fi ;;
