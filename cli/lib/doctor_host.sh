@@ -163,6 +163,13 @@ doctor_host() {
   *) fail "could not check Codex's guardrail - run './bin/devbox bootstrap'" ;;
   esac
 
+  # The plugin behind the `wt herdr` keybindings, which bootstrap links on every run.
+  # shellcheck disable=SC2016,SC2018 # the body expands in the container; tr keeps the state word
+  herdr_plugin_report "$(compose exec -T "${SERVICE}" bash -lc '
+    script="$HOME/.local/libexec/herdr-worktrunk/worktrunk.sh"
+    if [[ -f ${script} ]]; then bash "${script}" status; else echo not-installed; fi
+  ' 2>/dev/null | tr -cd 'a-z-')" "'./bin/devbox bootstrap'"
+
   # The identity registry itself: every identity-derived file (SSH keys and
   # config, ~/.gitconfig's per-tree includes, allowed_signers, the agent
   # gitconfigs, GitHub tokens and Apps) is skipped as one block by bootstrap

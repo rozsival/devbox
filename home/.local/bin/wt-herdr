@@ -2,21 +2,50 @@
 # Installed by container/bootstrap.sh (devbox) and `devbox agent install` (laptop) -
 # edit home/.local/bin/wt-herdr in the repo.
 #
-# `wt herdr [-n|--no-focus] <branch>`: a new worktree for <branch>, cut from the
-# default branch as it is on the remote right now, opened as its own herdr
-# workspace and focused - or, with -n/--no-focus, without moving the focused herdr
-# pane. This shell never moves. By hand that is: go to main, pull,
+# worktrunk worktrees as herdr workspaces, one per worktree, nested under the
+# repository's own:
+#
+#   wt herdr [-n] <branch>         a new worktree for <branch>, cut from the
+#                                  default branch as it is on the remote right
+#                                  now, opened as its own herdr workspace
+#   wt herdr --open [-n] <target>  an existing worktree opened as its workspace
+#   wt herdr --remove [-f] [-D] [<target>]
+#                                  `wt remove`, then close its workspace
+#   wt herdr --merge [<target>]    pull the default branch, `wt merge` into it,
+#                                  remove the worktree, close its workspace
+#   wt herdr --adopt [<target>]    take over a worktree herdr's own create made:
+#                                  a branch it just cut moves onto the freshly
+#                                  pulled default branch, then worktrunk's
+#                                  creation hooks run in it
+#
+# <target> is a branch checked out in a worktree or a path inside one; --remove,
+# --merge and --adopt default to the current worktree. The workspace that opens is
+# focused, or with -n/--no-focus opens without moving the focused herdr pane.
+# This shell never moves. By hand, creating is: go to main, pull,
 # `wt switch -c <branch>`, go back to main, open the worktree in herdr.
+#
+# The herdr plugin in ~/.local/libexec/herdr-worktrunk drives these from
+# keybindings, and runs --adopt after every worktree herdr's own create makes
+# (its key, the sidebar menu, Moshi); this command is what it runs, and what
+# agents and scripts use.
 #
 # worktrunk runs any `wt-<name>` on the PATH as `wt <name>` (a custom
 # subcommand). It is a script rather than an `[aliases]` entry so the repo does
 # not have to merge into the user's own ~/.config/worktrunk/config.toml.
 #
-# Refuses, before changing anything, when the default branch's worktree holds
-# uncommitted changes (untracked files included), when the pull is not a
-# fast-forward, or when not running inside a herdr pane.
-# A re-run for a branch that already has a worktree (the herdr step failed last
-# time) only opens it; a branch without a worktree is refused.
+# Creating refuses, before changing anything, when the default branch's
+# worktree holds uncommitted changes (untracked files included), when the pull
+# is not a fast-forward, or when not running inside a herdr pane. A re-run for a
+# branch that already has a worktree (the herdr step failed last time) only
+# opens it; a branch without a worktree is refused. --merge pulls the same way
+# and refuses the same way, so nothing merges into a stale default branch.
+# --remove pulls too, best effort: a fresh default branch is what lets
+# worktrunk see that a branch merged upstream (a squash-merged pull request) is
+# integrated, and delete it along with the worktree. --adopt pulls best effort
+# too - the worktree exists already, so a refusal only leaves the branch where
+# herdr cut it - and moves only a branch herdr has just cut from the default
+# branch: no upstream, still at the default branch's tip, never moved since, its
+# worktree untouched. A fast-forward, so nothing is ever lost.
 #
 # On the devbox the fetch goes over HTTPS with a token from
 # devbox-git-credential (the App installation token, else the read-only PAT) -
@@ -32,54 +61,29 @@ die() {
   exit 1
 }
 
+warn() {
+  printf 'wt herdr: %s\n' "$*" >&2
+}
+
 usage() {
-  printf '%s\n' 'usage: wt herdr [-n|--no-focus] <branch>' \
-    '  new worktree for <branch> from the freshly pulled default branch, opened in herdr and focused' \
-    '  -n, --no-focus  open it without moving the focused herdr pane' >&2
+  printf '%s\n' \
+    'usage: wt herdr [-n|--no-focus] <branch>' \
+    '       wt herdr --open [-n|--no-focus] <branch|path>' \
+    '       wt herdr --remove [-f|--force] [-D|--force-delete] [<branch|path>]' \
+    '       wt herdr --merge [<branch|path>]' \
+    '       wt herdr --adopt [<branch|path>]' \
+    '  (default)  new worktree for <branch> from the freshly pulled default branch, opened in herdr and focused' \
+    '  --open     open an existing worktree as its herdr workspace' \
+    '  --remove   wt remove the worktree (default: the current one), then close its herdr workspace' \
+    '  --merge    pull the default branch, wt merge the worktree into it, remove it, close its workspace' \
+    '  --adopt    a worktree herdr created: move a fresh branch onto the pulled default branch, run wt creation hooks' \
+    '  -n, --no-focus      open without moving the focused herdr pane' \
+    '  -f, --force         remove a worktree with uncommitted changes (they are lost)' \
+    '  -D, --force-delete  delete the branch even when it is not merged' >&2
   exit "${1:-2}"
 }
 
-focus=--focus
-branch=''
-while [[ $# -gt 0 ]]; do
-  case $1 in
-  -h | --help) usage 0 ;;
-  -n | --no-focus) focus=--no-focus ;;
-  --) shift && break ;;
-  -*) usage ;;
-  *)
-    [[ -z ${branch} ]] || usage
-    branch=$1
-    ;;
-  esac
-  shift
-done
-if [[ $# -gt 0 ]]; then
-  [[ -z ${branch} && $# -eq 1 ]] || usage
-  branch=$1
-fi
-[[ -n ${branch} ]] || usage
-
-# Checked first: a worktree that herdr cannot open is the outcome to avoid.
-[[ ${HERDR_ENV:-} == 1 ]] || die 'not inside a herdr pane (HERDR_ENV is not 1)'
-command -v herdr >/dev/null || die 'herdr is not on the PATH'
-git rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "not inside a git work tree: ${PWD}"
-
-default_branch="$(wt config state default-branch get)" || die 'wt cannot determine the default branch'
-
-# git with the agent gitconfig on the devbox (see the header), for the fetch
-# only: its rewrites send every forge remote over HTTPS and its helper,
-# `!devbox-git-credential`, answers for them from the PATH - devbox.sh puts its
-# directory there, prepended again for a shell that lost it. Plain git elsewhere.
-fetch_git() {
-  if [[ -e /etc/devbox-env ]]; then
-    local agent_dir="${HOME}/.local/libexec/devbox-agent" config="${HOME}/.config/devbox/git/agent.gitconfig"
-    [[ -r ${config} ]] || die "${config} is missing - run ./bin/devbox bootstrap"
-    PATH="${agent_dir}:${PATH}" GIT_CONFIG_GLOBAL="${config}" GIT_TERMINAL_PROMPT=0 git "$@"
-  else
-    git "$@"
-  fi
-}
+herdr_bin=${HERDR_BIN_PATH:-herdr}
 
 # Path of the worktree that has refs/heads/<$1> checked out, or of the primary
 # checkout (listed first) when $1 is empty; empty when none. `-z` because a
@@ -100,6 +104,325 @@ worktree_of() {
   printf '%s' "${found}"
 }
 
+# The worktree holding directory $1, spelled as git lists it - the spelling
+# herdr reports too - rather than as `--show-toplevel` resolves it (they part
+# on a symlinked path, macOS's /tmp for one). Empty when none.
+worktree_at() {
+  local top want field path found=''
+  top="$(git -C "$1" rev-parse --show-toplevel 2>/dev/null)" || return 0
+  want="$(cd "${top}" && pwd -P)" || return 0
+  while IFS= read -r -d '' field; do
+    case ${field} in
+    'worktree '*)
+      path=${field#worktree }
+      [[ -n ${found} || ! -d ${path} ]] && continue
+      [[ "$(cd "${path}" && pwd -P)" != "${want}" ]] || found=${path}
+      ;;
+    esac
+  done < <(git worktree list --porcelain -z)
+  printf '%s' "${found}"
+}
+
+# The worktree a <branch|path> argument names - a branch first, so a branch
+# that shares its name with a directory here still means the branch - or the
+# current one when empty.
+resolve_worktree() {
+  local path
+  if [[ -n ${1:-} ]]; then
+    path="$(worktree_of "$1")"
+    [[ -n ${path} || ! -d $1 ]] || path="$(worktree_at "$1")"
+    [[ -n ${path} ]] || die "no worktree has $1 checked out"
+  else
+    path="$(worktree_at .)"
+    [[ -n ${path} ]] || die "not inside a worktree of this repository: ${PWD}"
+  fi
+  printf '%s' "${path}"
+}
+
+# Whether git still lists a worktree at $1.
+is_worktree() {
+  local field
+  while IFS= read -r -d '' field; do
+    [[ ${field} != "worktree $1" ]] || return 0
+  done < <(git worktree list --porcelain -z)
+  return 1
+}
+
+# git with the agent gitconfig on the devbox (see the header), for the fetch
+# only: its rewrites send every forge remote over HTTPS and its helper,
+# `!devbox-git-credential`, answers for them from the PATH - devbox.sh puts its
+# directory there, prepended again for a shell that lost it. Plain git elsewhere.
+fetch_git() {
+  if [[ -e /etc/devbox-env ]]; then
+    local agent_dir="${HOME}/.local/libexec/devbox-agent" config="${HOME}/.config/devbox/git/agent.gitconfig"
+    [[ -r ${config} ]] || {
+      warn "${config} is missing - run ./bin/devbox bootstrap"
+      return 1
+    }
+    PATH="${agent_dir}:${PATH}" GIT_CONFIG_GLOBAL="${config}" GIT_TERMINAL_PROMPT=0 git "$@"
+  else
+    git "$@"
+  fi
+}
+
+# Fast-forwards the default branch from its upstream: in its worktree when it
+# has one, else the local branch directly. Says why and returns 1 when it
+# cannot; every step checks its own status, since errexit does not apply
+# inside a function called from a `||`.
+pull_default_branch() {
+  local main_worktree remote merge dirty
+  remote="$(git config "branch.${default_branch}.remote")" || {
+    warn "${default_branch} has no upstream to fetch from"
+    return 1
+  }
+  merge="$(git config "branch.${default_branch}.merge")" || {
+    warn "${default_branch} has no upstream to fetch from"
+    return 1
+  }
+  main_worktree="$(worktree_of "${default_branch}")"
+  if [[ -n ${main_worktree} ]]; then
+    # Untracked files named explicitly: status.showUntrackedFiles=no would hide
+    # them. A failed status is not a clean worktree.
+    dirty="$(git -C "${main_worktree}" status --porcelain --untracked-files=normal)" || {
+      warn "cannot read the status of ${main_worktree}"
+      return 1
+    }
+    [[ -z ${dirty} ]] || {
+      warn "${main_worktree} (${default_branch}) has uncommitted changes; commit or stash them first"
+      return 1
+    }
+    # A pull split in two, so only the fetch takes the devbox transport: the
+    # upstream ref lands in FETCH_HEAD, merged under your own configuration.
+    printf 'Pulling %s from %s in %s...\n' "${default_branch}" "${remote}" "${main_worktree}" >&2
+    fetch_git -C "${main_worktree}" fetch "${remote}" "${merge}" || return 1
+    git -C "${main_worktree}" merge --ff-only FETCH_HEAD || return 1
+  else
+    # Not checked out anywhere: fast-forward the local branch from its upstream
+    # directly. A refspec without `+` refuses a non-fast-forward, like the pull.
+    printf 'Fetching %s from %s...\n' "${default_branch}" "${remote}" >&2
+    fetch_git fetch "${remote}" "${merge}:refs/heads/${default_branch}" || return 1
+  fi
+}
+
+# Whether branch $1, checked out in worktree $2, is one herdr has just cut from
+# the default branch: no upstream, at the default branch's tip, created and
+# never moved since (a reflog of one "branch: Created from" entry, where git
+# keeps one), its worktree unchanged. herdr cuts a new branch from the source
+# checkout's HEAD; one it merely checked out, or cut elsewhere, stays as it is.
+fresh_branch() {
+  local log
+  [[ -n $1 && $1 != "${default_branch}" ]] || return 1
+  ! git config "branch.$1.remote" >/dev/null || return 1
+  [[ "$(git rev-parse --verify --quiet "refs/heads/$1")" == "$(git rev-parse --verify --quiet "refs/heads/${default_branch}")" ]] ||
+    return 1
+  log="$(git reflog show --format=%gs "refs/heads/$1" 2>/dev/null)" || log=''
+  case ${log} in
+  '') ;;
+  *$'\n'*) return 1 ;;
+  'branch: Created from'*) ;;
+  *) return 1 ;;
+  esac
+  [[ -z "$(git -C "$2" status --porcelain --untracked-files=normal)" ]]
+}
+
+# The id of the herdr workspace open on the worktree at $2, asked through the
+# repository at $1; empty when herdr has none open.
+open_workspace_of() {
+  "${herdr_bin}" worktree list --cwd "$1" --json |
+    jq -r --arg p "$2" '[.result.worktrees[] | select(.path == $p) | .open_workspace_id // empty] | first // empty'
+}
+
+workspace_focused() {
+  [[ "$("${herdr_bin}" workspace list | jq -r --arg w "$1" '.result.workspaces[] | select(.workspace_id == $w) | .focused')" == true ]]
+}
+
+# Closes workspace $1, which showed a worktree that is gone, first moving the
+# focus to the repository's own workspace (primary checkout $2) when $1 had it.
+# herdr opens that one when it is not open.
+leave_workspace() {
+  local home
+  if workspace_focused "$1"; then
+    home="$("${herdr_bin}" worktree list --cwd "$2" --json | jq -r '.result.source.source_workspace_id // empty')"
+    if [[ -n ${home} && ${home} != "$1" ]]; then
+      "${herdr_bin}" workspace focus "${home}" >/dev/null
+    else
+      "${herdr_bin}" worktree open --cwd "$2" --path "$2" --focus >/dev/null
+    fi
+  fi
+  "${herdr_bin}" workspace close "$1" >/dev/null
+}
+
+# Runs `wt-herdr --after-exit <pid> <what> <args>` detached: once process <pid>
+# has exited, it does <what>. In its own session (perl's setsid; macOS ships no
+# setsid(1)), so the hangup of a closing popup or pane cannot take it along.
+defer() {
+  local log=/dev/null
+  [[ -z ${HERDR_PLUGIN_STATE_DIR:-} ]] || log="${HERDR_PLUGIN_STATE_DIR}/wt-herdr.log"
+  if command -v perl >/dev/null; then
+    perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV or die "exec: $!\n"' -- \
+      "${BASH_SOURCE[0]}" --after-exit "$@" </dev/null >>"${log}" 2>&1 &
+  else
+    nohup "${BASH_SOURCE[0]}" --after-exit "$@" </dev/null >>"${log}" 2>&1 &
+  fi
+}
+
+# Focus changes wait for the plugin's popup (WT_HERDR_DEFER_PID, the popup's
+# own process) to close: a focus change made while a popup is open can race its
+# teardown (trunkr, another worktrunk plugin, moved its own after the popup for
+# that reason), and herdr documents that an overlay restores the focus it took.
+#
+# `focus <workspace>` focuses it; `leave <workspace> <primary>` is
+# leave_workspace. The wait is capped, so a parent herdr never reaps cannot
+# hold this forever.
+if [[ ${1:-} == --after-exit ]]; then
+  [[ $# -ge 4 ]] || usage
+  waited=0
+  while kill -0 "$2" 2>/dev/null && [[ ${waited} -lt 300 ]]; do
+    sleep 0.1
+    waited=$((waited + 1))
+  done
+  sleep 0.3
+  case $3 in
+  focus) exec "${herdr_bin}" workspace focus "$4" >/dev/null ;;
+  leave)
+    [[ $# -eq 5 ]] || usage
+    leave_workspace "$4" "$5"
+    exit
+    ;;
+  *) usage ;;
+  esac
+fi
+
+# Opens the worktree at $1 as a herdr workspace. herdr opens a worktree only
+# from the repository's parent workspace - the primary checkout, listed first -
+# and creates that one when it is not open, whichever workspace this pane
+# happens to be in.
+open_in_herdr() {
+  local primary ws
+  primary="$(worktree_of '')"
+  if [[ ${focus} == --focus && -n ${WT_HERDR_DEFER_PID:-} ]]; then
+    "${herdr_bin}" worktree open --cwd "${primary}" --path "$1" --no-focus >/dev/null
+    ws="$(open_workspace_of "${primary}" "$1")"
+    [[ -n ${ws} ]] || die "herdr opened no workspace for $1"
+    defer "${WT_HERDR_DEFER_PID}" focus "${ws}"
+  else
+    "${herdr_bin}" worktree open --cwd "${primary}" --path "$1" "${focus}" >/dev/null
+  fi
+}
+
+# Closes the herdr workspace $1 (none: nothing to do) of a worktree just
+# removed from primary checkout $2. When it is this shell's own workspace,
+# closing it ends this process, so that waits until this command has finished.
+close_workspace() {
+  [[ -n $1 ]] || return 0
+  if [[ -n ${WT_HERDR_DEFER_PID:-} ]]; then
+    defer "${WT_HERDR_DEFER_PID}" leave "$1" "$2"
+  elif [[ ${HERDR_WORKSPACE_ID:-} == "$1" ]]; then
+    printf 'Closing this herdr workspace\n' >&2
+    defer "$$" leave "$1" "$2"
+  else
+    leave_workspace "$1" "$2"
+  fi
+}
+
+mode=create
+focus=--focus
+target=''
+remove_flags=()
+while [[ $# -gt 0 ]]; do
+  case $1 in
+  -h | --help) usage 0 ;;
+  -n | --no-focus) focus=--no-focus ;;
+  --open | --remove | --merge | --adopt)
+    [[ ${mode} == create ]] || usage
+    mode=${1#--}
+    ;;
+  -f | --force) remove_flags+=(--force) ;;
+  -D | --force-delete) remove_flags+=(--force-delete) ;;
+  --) shift && break ;;
+  -*) usage ;;
+  *)
+    [[ -z ${target} ]] || usage
+    target=$1
+    ;;
+  esac
+  shift
+done
+if [[ $# -gt 0 ]]; then
+  [[ -z ${target} && $# -eq 1 ]] || usage
+  target=$1
+fi
+case ${mode} in
+create | open) [[ -n ${target} && ${#remove_flags[@]} -eq 0 ]] || usage ;;
+remove) [[ ${focus} == --focus ]] || usage ;;
+merge | adopt) [[ ${focus} == --focus && ${#remove_flags[@]} -eq 0 ]] || usage ;;
+esac
+
+# Checked first: a worktree that herdr cannot open is the outcome to avoid.
+[[ ${HERDR_ENV:-} == 1 ]] || die 'not inside a herdr pane (HERDR_ENV is not 1)'
+command -v "${herdr_bin}" >/dev/null || die 'herdr is not on the PATH'
+git rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "not inside a git work tree: ${PWD}"
+# herdr answers in JSON; creating with the focus left alone and adopting read none.
+command -v jq >/dev/null || [[ ${mode} == adopt || (${mode} == create && -z ${WT_HERDR_DEFER_PID:-}) ]] ||
+  die 'jq is not on the PATH'
+
+default_branch="$(wt config state default-branch get)" || die 'wt cannot determine the default branch'
+
+case ${mode} in
+open)
+  path="$(resolve_worktree "${target}")"
+  open_in_herdr "${path}"
+  printf 'Opened %s in herdr\n' "${path}" >&2
+  exit
+  ;;
+adopt)
+  path="$(resolve_worktree "${target}")"
+  [[ ${path} != "$(worktree_of '')" ]] || die "${path} is the primary checkout; there is nothing to adopt"
+  branch="$(git -C "${path}" symbolic-ref --quiet --short HEAD)" || branch=''
+  if fresh_branch "${branch}" "${path}"; then
+    if pull_default_branch; then
+      git -C "${path}" merge --ff-only --quiet "refs/heads/${default_branch}"
+      printf '%s now starts from %s at %s\n' "${branch}" "${default_branch}" "$(git rev-parse --short "refs/heads/${default_branch}")" >&2
+    else
+      warn "${branch} stays on the ${default_branch} herdr cut it from"
+    fi
+  fi
+  # worktrunk's creation hooks, which herdr's own create does not run, the way
+  # `wt switch --create` runs them: pre-start blocking, post-start and
+  # post-switch in the background. Project hooks ask for approval on this
+  # terminal; with none configured, each says so and succeeds.
+  wt -C "${path}" hook pre-start
+  wt -C "${path}" hook post-start
+  wt -C "${path}" hook post-switch
+  exit
+  ;;
+remove | merge)
+  path="$(resolve_worktree "${target}")"
+  primary="$(worktree_of '')"
+  [[ ${path} != "${primary}" ]] || die "${path} is the primary checkout; only linked worktrees are removed"
+  # Out of the worktree about to go, so nothing below runs in a deleted directory.
+  cd "${primary}"
+  # Read before the worktree goes: herdr forgets the mapping along with it.
+  workspace="$(open_workspace_of "${primary}" "${path}")"
+  if [[ ${mode} == merge ]]; then
+    pull_default_branch || die "not merging into a stale ${default_branch}"
+    # --no-remove, then a foreground `wt remove` below: wt merge removes in the
+    # background, and the workspace may only close once the worktree is gone.
+    wt -C "${path}" merge "${default_branch}" --no-remove
+  else
+    pull_default_branch || warn "removing without refreshing ${default_branch}"
+  fi
+  # From the primary checkout, so wt has no shell of its own to move out of
+  # the worktree it deletes.
+  wt -C "${primary}" remove --foreground ${remove_flags[@]+"${remove_flags[@]}"} "${path}"
+  ! is_worktree "${path}" || die "wt kept ${path}; leaving its herdr workspace open"
+  close_workspace "${workspace}" "${primary}"
+  exit
+  ;;
+esac
+
+branch=${target}
+
 # A worktree already holding <branch> is a run whose herdr step failed (or a
 # worktree made by hand): open it, nothing more - no pull, no create. A branch
 # without a worktree is someone's work; leave it alone.
@@ -111,27 +434,7 @@ elif git show-ref --verify --quiet "refs/heads/${branch}"; then
 fi
 
 if [[ -z ${new_worktree} ]]; then
-  main_worktree="$(worktree_of "${default_branch}")"
-  remote="$(git config "branch.${default_branch}.remote")" || die "${default_branch} has no upstream to fetch from"
-  merge="$(git config "branch.${default_branch}.merge")" || die "${default_branch} has no upstream to fetch from"
-  if [[ -n ${main_worktree} ]]; then
-    # Untracked files named explicitly: status.showUntrackedFiles=no would hide
-    # them. A failed status is not a clean worktree.
-    dirty="$(git -C "${main_worktree}" status --porcelain --untracked-files=normal)" ||
-      die "cannot read the status of ${main_worktree}"
-    [[ -z ${dirty} ]] ||
-      die "${main_worktree} (${default_branch}) has uncommitted changes; commit or stash them first"
-    # A pull split in two, so only the fetch takes the devbox transport: the
-    # upstream ref lands in FETCH_HEAD, merged under your own configuration.
-    printf 'Pulling %s from %s in %s...\n' "${default_branch}" "${remote}" "${main_worktree}" >&2
-    fetch_git -C "${main_worktree}" fetch "${remote}" "${merge}"
-    git -C "${main_worktree}" merge --ff-only FETCH_HEAD
-  else
-    # Not checked out anywhere: fast-forward the local branch from its upstream
-    # directly. A refspec without `+` refuses a non-fast-forward, like the pull.
-    printf 'Fetching %s from %s...\n' "${default_branch}" "${remote}" >&2
-    fetch_git fetch "${remote}" "${merge}:refs/heads/${default_branch}"
-  fi
+  pull_default_branch || exit 1
 
   # --no-cd: this shell stays where it is; the worktree's hooks still run.
   wt switch --create "${branch}" --base "${default_branch}" --no-cd
@@ -140,11 +443,7 @@ if [[ -z ${new_worktree} ]]; then
   [[ -n ${new_worktree} ]] || die "wt switch created no worktree for ${branch}"
 fi
 
-# herdr opens a worktree only from the repository's parent workspace - the
-# primary checkout, listed first - and creates that one when it is not open,
-# whichever workspace this pane happens to be in.
-primary_worktree="$(worktree_of '')"
-herdr worktree open --cwd "${primary_worktree}" --path "${new_worktree}" "${focus}" >/dev/null
+open_in_herdr "${new_worktree}"
 if [[ ${focus} == --focus ]]; then
   printf 'Opened %s in herdr: %s\n' "${branch}" "${new_worktree}" >&2
 else

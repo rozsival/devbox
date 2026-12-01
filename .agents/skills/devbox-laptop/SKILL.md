@@ -110,7 +110,11 @@ Installs the Devbox's bootstrap override, from `home/` templates: `agent-launch`
 `claude-launcher` and `codex-launcher` (`~/.local/libexec/devbox-agent/launchers/{omp,claude,codex}` → their launcher), `gh`
 shim, `devbox-git-credential`, `devbox-git-no-ssh`, `devbox-gh-token`, `mcp-token` (an MCP server entry's bearer
 header from `MCP_TOKEN_<NAME>` in `secrets.env`), `wt-herdr` (`wt herdr [-n] <branch>`: a
-worktree from the freshly pulled default branch, opened in herdr, focused unless `-n`/`--no-focus`), and `devbox-identities` - the
+worktree from the freshly pulled default branch, opened in herdr, focused unless `-n`/`--no-focus`; `--open`, `--remove`
+and `--merge` for the rest of a worktree's life, `--adopt` for one herdr's own create made), the `devbox.worktrunk` herdr
+plugin in `~/.local/libexec/herdr-worktrunk` that puts those on keybindings and follows up herdr's built-in create and
+remove (linked into herdr; the keybindings themselves go in your `~/.config/herdr/config.toml`, `docs/toolchain.md`),
+and `devbox-identities` - the
 registry reader, in `~/.local/libexec` with a `~/.local/bin` symlink, since only the latter is on the PATH
 and every checklist tells you to run `devbox-identities check` (`devbox doctor laptop` checks that hop too).
 It never writes `~/.config/devbox/identities.conf`: when that file is absent it prints

@@ -391,6 +391,19 @@ fi
 # subcommand. Generated, reinstalled on every run.
 install -d -m 755 "${HOME_DIR}/.local/bin"
 install -m 755 "${TEMPLATE_DIR}/.local/bin/wt-herdr" "${HOME_DIR}/.local/bin/wt-herdr"
+# The herdr plugin that puts `wt herdr` on keybindings, linked in place: herdr
+# reads the manifest only when linking, so `worktrunk.sh link` relinks a changed
+# one and is a no-op otherwise. Linking needs no running herdr server; a failure
+# costs the keybindings only, never the rest of bootstrap.
+herdr_plugin_dir="${HOME_DIR}/.local/libexec/herdr-worktrunk"
+install -d -m 755 "${herdr_plugin_dir}"
+install -m 644 "${TEMPLATE_DIR}/.local/libexec/herdr-worktrunk/herdr-plugin.toml" "${herdr_plugin_dir}/herdr-plugin.toml"
+install -m 755 "${TEMPLATE_DIR}/.local/libexec/herdr-worktrunk/worktrunk.sh" "${herdr_plugin_dir}/worktrunk.sh"
+if herdr_plugin_out="$(bash "${herdr_plugin_dir}/worktrunk.sh" link 2>&1)"; then
+  log_info "${herdr_plugin_out}"
+else
+  log_warn "Linking the herdr plugin failed: ${herdr_plugin_out}"
+fi
 
 # -- 11. Tool credentials -----------------------------------------------------
 # One box-wide file of plain KEY=value pairs, sourced by every shell (see

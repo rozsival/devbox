@@ -142,7 +142,23 @@ the host's root Docker daemon.
   (plus `~/.local/bin/wt-herdr`, the `wt herdr [-n|--no-focus] <branch>` custom subcommand: pull the default branch - refusing a
   dirty worktree or a non-fast-forward; on the Devbox the fetch alone runs under `agent.gitconfig`, HTTPS through
   `devbox-git-credential`, since the container holds no SSH key - then `wt switch --create --no-cd` and
-  `herdr worktree open`, focused unless `-n`);
+  `herdr worktree open`, focused unless `-n`; `--open` opens an existing worktree, `--remove [-f] [-D]` runs `wt remove`
+  after a best-effort pull and `--merge` a refusing pull, `wt merge --no-remove` and a foreground `wt remove`, both then
+  closing the worktree's herdr workspace - focus moves and closes wait, through a detached `--after-exit` re-run of
+  the script, for the plugin popup (`WT_HERDR_DEFER_PID`) or the closing workspace's own command to exit, since a focus
+  change made while a popup is open can race its teardown; plus the `devbox.worktrunk` herdr plugin, `home/.local/libexec/herdr-worktrunk/`
+  installed into `~/.local/libexec/herdr-worktrunk` and linked in place by its own `worktrunk.sh link` - relinked
+  when the manifest differs from the `.linked-herdr-plugin.toml` copy kept beside it, since herdr reads a manifest only
+  when linking, a same-id registration from elsewhere left alone - whose four actions (create, switch, remove, merge)
+  open popups that run `wt herdr`, and whose event hooks follow up herdr's own create and remove, which no plugin can
+  intercept (its key, the sidebar menu, Moshi): `worktree.created` opens a split running `wt herdr --adopt` (a branch
+  herdr just cut - no upstream, at the default branch's tip, a one-entry "Created from" reflog, a clean worktree -
+  fast-forwarded onto the freshly pulled default branch, then `wt hook pre-start`/`post-start`/`post-switch`, in a
+  terminal because project hooks ask for approval; the split targets the new workspace's first pane with
+  `--target-pane` alone, herdr refusing it beside `--workspace`), `worktree.removed` runs `wt remove --no-hooks <branch>`
+  (deletes a merged branch, keeps an unmerged one; never the default branch or one still checked out); plugin commands
+  run in the herdr server's environment, unfenced on the laptop; `herdr plugin link` takes the path before its
+  `--enabled`/`--disabled` option);
   11 the box-wide `secrets.env`; 12 `gh` (the `~/.local/libexec/devbox-agent` shim plus the per-identity
   token checklist, each identity checked with its own `devbox-gh-token --identity <slug>` and `GH_HOST` set to
   that identity's host, for every identity; beside `devbox-gh-token`, `mcp-token`, the MCP server header helper);
@@ -398,7 +414,8 @@ the host's root Docker daemon.
     `DEVBOX_SSH_HOST` (environment or `.push.env`), then `devbox`
   - `devbox agent install` - idempotent: installs the same agent git override the Devbox bootstraps (`agent-launch`,
     `omp-launcher`, `claude-launcher`, `codex-launcher`, `claude-session-env`, `gh` shim, `fenced/git` shim, credential helper, fence,
-    `devbox-gh-token`, `mcp-token`, `wt-herdr`, `devbox-identities` in `~/.local/libexec` with a `~/.local/bin`
+    `devbox-gh-token`, `mcp-token`, `wt-herdr`, the `devbox.worktrunk` herdr plugin in `~/.local/libexec/herdr-worktrunk`
+    linked by its `worktrunk.sh link`, `devbox-identities` in `~/.local/libexec` with a `~/.local/bin`
     symlink so it answers
     by name, the read-only *rendered* `git/agent*.gitconfig`, and `omp`/`claude`/`codex` symlinks to the launchers in
     `~/.local/libexec/devbox-agent/launchers` - removing the pre-Claude `~/.local/bin/omp` symlink only once
@@ -433,12 +450,13 @@ the host's root Docker daemon.
     remote per pattern (email, signing key, `core.sshCommand`), no
     clone left on a stale SSH-alias remote or setting its own `user.name`/`user.email` (which outranks the agent author), the registry itself (`devbox-identities check`), every gitconfig
     signing via `op-ssh-sign` with the right `signing_*.pub` (the base `[user]` name/email being the default
-    identity's), the agent override installed - the static files (`codex-launcher` and `~/.codex/rules/devbox.rules`
-    included)
+    identity's), the agent override installed - the static files (`codex-launcher`, the herdr plugin's two files and
+    `~/.codex/rules/devbox.rules` included)
     byte-identical to `home/`'s templates, the agent gitconfigs byte-identical to a fresh
     `devbox-identities render agent-gitconfig` - with `omp`, `claude` and `codex` resolving through
     `devbox-agent/launchers` symlinks (a plain file is an `omp update` takeover), the `claude-session-env`
-    `SessionStart` hook present in `~/.claude/settings.json`, and
+    `SessionStart` hook present in `~/.claude/settings.json`, the herdr plugin linked and current (`worktrunk.sh status`,
+    which `doctor host` reads in the container too; disabled or registered elsewhere only reported), and
     `~/.local/bin/devbox-identities` still a symlink onto the libexec reader (the only hop that makes
     `devbox-identities` resolve by name), `~/.config/devbox/git` still unwritable and no login shell writing a
     git identity into it, no agent token in the macOS keychain (a system `credential.helper` running ahead of
