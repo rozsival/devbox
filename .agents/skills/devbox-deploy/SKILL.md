@@ -106,8 +106,8 @@ This matters: "will I lose my keys / repos / gh login" is a flat no, by construc
   `~/.ssh/signing_*.pub` (public keys only - Devbox holds no private key), sshd host key under
   `~/.ssh/host/`, `~/.config/gh`, `~/.config/devbox/identities.conf`, `~/.config/devbox/secrets.env`,
   `~/.config/devbox/git/agent*.gitconfig`,
-  `~/.local/libexec/devbox-agent` (`agent-launch`, all three launchers plus their `omp`/`claude`/`codex` symlinks, `gh`
-  shim, credential helper, fence), the OMP, Claude Code and Codex installs in `~/.local/bin` with the Claude login
+  `~/.local/libexec/devbox-agent` (`agent-launch`, all three launchers plus their `claude`/`omp`/`codex` symlinks, `gh`
+  shim, credential helper, fence), the Claude Code, OMP and Codex installs in `~/.local/bin` with the Claude login
   in `~/.claude` and the Codex login in `~/.codex`, `~/.gitconfig`, every project checkout, project daemon's images,
   build cache, named volumes under
   `~/.local/share/docker` - all persist across `start`, `rebuild`, image changes.
@@ -139,8 +139,8 @@ ssh <workstation> 'cd ~/devbox && ./bin/devbox doctor'
 
 `doctor` runs all checks, reports each, exits non-zero on any failure: compose present, `BIND_ADDR` equal
 to `tailscale ip -4`, port listening on `BIND_ADDR`, **nothing** on `0.0.0.0`, container `healthy`, PID 1
-as `dev`, eighteen toolchain probes (Codex's included), real exit codes, the agent git override intact (`omp`,
-`claude` and `codex` each
+as `dev`, eighteen toolchain probes (Codex's included), real exit codes, the agent git override intact (`claude`,
+`omp` and `codex` each
 resolving through a symlink to their launcher, not a file an update replaced), Codex's rules file matching the repo's
 (else run `bootstrap`) and `/etc/codex/config.toml` present (else `rebuild`), `moshi-hook` running (unpaired warns,
 stopped fails - `./bin/devbox hook` restarts it), project Docker daemon reachable and rootless, `host.docker.internal`

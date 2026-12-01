@@ -187,7 +187,7 @@ laptop (`op inject -i .env.tpl -o .env`), copy in; Google APIs need a per-projec
 Manual git and signing need the agent forwarded (`ssh -A devbox`, not plain `ssh devbox`, Moshi, or
 `./bin/devbox shell`): `ssh -T git@github.com` → `Hi <your-github-username>!`, `ssh -P work -T git@github.com`
 → `Hi <your-work-username>!` for any identity with its own key (`devbox-identities get work tag`). Agent
-sessions (`omp`/`claude`/`codex` launchers) skip this, pushing HTTPS with a token minted per operation. Full mechanism:
+sessions (`claude`/`omp`/`codex` launchers) skip this, pushing HTTPS with a token minted per operation. Full mechanism:
 `docs/git.md`.
 
 ## Optional but recommended, after the phases pass

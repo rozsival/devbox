@@ -16,7 +16,7 @@ flowchart LR
   L["Moshi / laptop<br/>ssh client"] -->|" ssh :2223<br/>Tailnet only "| H["&lt;workstation&gt;<br/>BIND_ADDR:2223"]
   L -->|" devbox deploy<br/>rsync "| R["~/devbox<br/>(the runtime files)"]
   H -->|" DNAT "| C["container :2222<br/>sshd as dev"]
-  C --> P["panes: OMP, Claude Code, Codex, node, gh, wt"]
+  C --> P["panes: Claude Code, OMP, Codex, node, gh, wt"]
   C --- V["/home/dev<br/>bind mount of DEVBOX_DATA_DIR"]
   C -->|" /run/devbox/docker.sock "| D["rootless dockerd<br/>host user dev"]
   D --> J["project containers<br/>ports on docker0"]
@@ -39,7 +39,7 @@ flowchart LR
 | Project Docker daemon          | Host user `dev` (uid 1001), `/run/devbox/docker.sock` | Rootless `dockerd` from `sudo ./bin/devbox docker setup`; the socket _directory_ is bind-mounted in                                                                |
 | `devbox-docker-firewall`       | nftables table plus a systemd unit on the host        | Keeps published project ports off every interface but loopback and `docker0`, the host's own services away from the Devbox, and the Devbox off the Tailnet overlay |
 | Identity registry              | `~/.config/devbox/identities.conf`                    | Who the box is, per account and directory tree; read only through `devbox-identities`                                                                              |
-| Agent launchers                | `~/.local/libexec/devbox-agent`                       | `omp`/`claude`/`codex` symlinks that fence agent git to HTTPS, a bot author and per-operation tokens                                                               |
+| Agent launchers                | `~/.local/libexec/devbox-agent`                       | `claude`/`omp`/`codex` symlinks that fence agent git to HTTPS, a bot author and per-operation tokens                                                               |
 | `./bin/devbox`                 | `cli/` → generated `bin/devbox`                       | One CLI for workstation and laptop; see [CLI reference](cli.md)                                                                                                    |
 
 `network_mode: bridge` keeps the container on `docker0`, the one interface the project-port boundary admits, and which
