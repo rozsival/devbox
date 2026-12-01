@@ -3,6 +3,11 @@
   "model": "opus",
   "advisorModel": "fable",
   "autoMemoryEnabled": false,
+  "attribution": {
+    "commit": "",
+    "pr": "",
+    "sessionUrl": false
+  },
   "disableClaudeAiConnectors": true,
   "permissions": {
     "deny": [
