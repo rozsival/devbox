@@ -250,13 +250,14 @@ broker_step_dirs() {
 
 broker_step_apps() {
   local want current reply line
+  # A first install has no registry yet: the broker still goes in, with no
+  # Apps, and a re-run once the registry is filled adds them.
   if ! broker_registry_read; then
     if [[ -f "${BROKER_APPS}" ]]; then
       log_warn "cannot read ${DEV_HOME}/.config/devbox/identities.conf as ${DEV_USER} - ${BROKER_APPS} left as it is"
-    else
-      fail "cannot read ${DEV_HOME}/.config/devbox/identities.conf as ${DEV_USER}, so there is nothing to build ${BROKER_APPS} from - fill the registry in the devbox first (docs/git.md)"
+      return 0
     fi
-    return 0
+    log_warn "cannot read ${DEV_HOME}/.config/devbox/identities.conf as ${DEV_USER} - ${BROKER_APPS} starts with no Apps; re-run this once the registry and each app-id are in place (docs/git.md)"
   fi
   for line in ${BROKER_REG_PROBLEMS[@]+"${BROKER_REG_PROBLEMS[@]}"}; do
     log_warn "registry: ${line} - left out of ${BROKER_APPS}"
@@ -274,21 +275,24 @@ broker_step_apps() {
     diff -u --label "${BROKER_APPS}" --label 'from the registry' <(printf '%s\n' "${current}") <(printf '%s\n' "${want}") >&2 || true
     return 0
   fi
-  echo
-  if [[ -f "${BROKER_APPS}" ]]; then
-    log_info "${BROKER_APPS} would change:"
-    diff -u --label "${BROKER_APPS}" --label 'from the registry' <(printf '%s\n' "${current}") <(printf '%s\n' "${want}") || true
-  else
-    log_info "${BROKER_APPS} would be:"
-    printf '%s\n' "${want}"
-  fi
-  echo
-  log_info 'Check every App id and API URL: the URL is where that App'"'"'s signed JWT goes, and it came from identities.conf, which anything in the devbox can edit.'
-  [[ -t 0 ]] || log_error "${BROKER_APPS} needs confirming in a terminal - re-run: sudo ./bin/devbox broker setup"
-  read -rp "Write ${BROKER_APPS}? [y/N] " reply
-  if ! [[ "${reply}" =~ ^[Yy]$ ]]; then
-    fail "${BROKER_APPS} left unchanged"
-    return 0
+  # Confirmed by a human whenever it names an App: a file with none pins no URL.
+  if ((${#BROKER_REG_LINES[@]} > 0)); then
+    echo
+    if [[ -f "${BROKER_APPS}" ]]; then
+      log_info "${BROKER_APPS} would change:"
+      diff -u --label "${BROKER_APPS}" --label 'from the registry' <(printf '%s\n' "${current}") <(printf '%s\n' "${want}") || true
+    else
+      log_info "${BROKER_APPS} would be:"
+      printf '%s\n' "${want}"
+    fi
+    echo
+    log_info 'Check every App id and API URL: the URL is where that App'"'"'s signed JWT goes, and it came from identities.conf, which anything in the devbox can edit.'
+    [[ -t 0 ]] || log_error "${BROKER_APPS} needs confirming in a terminal - re-run: sudo ./bin/devbox broker setup"
+    read -rp "Write ${BROKER_APPS}? [y/N] " reply
+    if ! [[ "${reply}" =~ ^[Yy]$ ]]; then
+      fail "${BROKER_APPS} left unchanged"
+      return 0
+    fi
   fi
   local tmp
   tmp="$(mktemp "${BROKER_ETC}/.apps.conf.XXXXXX")"
