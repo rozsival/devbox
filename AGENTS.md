@@ -59,7 +59,8 @@ docs.
 6. **Bootstrap stays idempotent** - every step in `container/bootstrap.sh` is guarded so a re-run is a no-op
 7. **Commits** - Conventional Commits v1.0.0, lowercase, no final punctuation, 100 chars max
 8. **No private keys in the container** - identities are public keys only; agent git goes over HTTPS through
-   the launcher; manual work forwards the 1Password agent
+   the launcher, its GitHub App tokens minted by the host-side token broker (`host/devbox-broker`), which alone holds
+   the App keys; manual work forwards the 1Password agent
 
 ## Key Files
 
@@ -108,7 +109,9 @@ docs.
   reason as `.env.example`. `${DEVBOX_DOCKER_SOCKET_DIR:-/run/devbox}` mounts the *directory* because
   rootlesskit recreates the socket inode on every daemon restart, and `network_mode: bridge` keeps the
   container on `docker0`, the one interface the project-port boundary admits, and which - unlike a
-  compose-managed bridge - is not removed by `docker compose down`
+  compose-managed bridge - is not removed by `docker compose down`. `${DEVBOX_BROKER_SOCKET_DIR:-/run/devbox-broker}`
+  mounts the token broker's socket directory read-only (`RemoveOnStop` recreates the socket, so again the directory);
+  a container created before the mount needs one `start`
 - `container/entrypoint.sh` - PID 1 as `dev`: home skeleton, host key, `authorized_keys`, bootstrap, the
   project-port mirror, the `moshi-hook` daemon, then `exec sshd`. The order is load-bearing; the mirror
   comes last of the setup steps because forwards live in this container's netns and are lost on every
@@ -143,8 +146,11 @@ docs.
   hasconfig:remote.*.url:` for every identity claiming `orgs` - written after the `gitdir:` includes so the
   owner wins over the tree - both include lists rewritten from scratch every run so a renamed or dropped
   identity leaves no stale `includeIf`); 8 `allowed_signers`; 9
-  GitHub App credential directories per identity (created, never fetched - only placed by hand; an identity with no
-  `app` registered as a manual step, since every PAT is read-only and the App is the only way an agent writes); 10 shell
+  GitHub App directories per identity (created, holding only `app-id`; an identity with no `app` registered as a manual
+  step, since every PAT is read-only and the App is the only way an agent writes; the private key lives in the
+  workstation's token broker, so §9 asks it `devbox-git-credential status` - bounded by `timeout`, never fatal - and
+  registers `broker setup` while it does not answer, `broker key <slug>` for an identity whose key it lacks, and a
+  rotation for any `app.pem` still on the bind mount, a key every agent could read); 10 shell
   (plus `~/.local/bin/wt-herdr`, the `wt herdr [-n|--no-focus] <branch>` custom subcommand: pull the default branch - refusing a
   dirty worktree or a non-fast-forward; on the Devbox the fetch alone runs under `agent.gitconfig`, HTTPS through
   `devbox-git-credential`, since the container holds no SSH key - then `wt switch --create --no-cd` and
@@ -270,7 +276,12 @@ docs.
   - takes that repository's App installation token from `devbox-git-credential token` instead, so agent PRs
     carry the bot author their commits do; account-wide commands and every non-agent `gh` keep the PAT, and a
     failed App lookup or mint is an error, never a PAT fallback (`token` exits 1 and the shim stops; a failing
-    `get` also answers git `quit=1`, so git asks no askpass program next). The helper caches App answers per
+    `get` also answers git `quit=1`, so git asks no askpass program next). Where the App answer comes from depends on
+    `/etc/devbox-env`: on the Devbox the helper never reads a key - it sends one JSON line (`{"v":1,"op":"token"|
+    "explain"|"status",...}`) through `socat` to `/run/devbox-broker/broker.sock` and treats a missing socket, a
+    timeout or a garbled reply as an error, never as "no App", so agent git over HTTPS fails closed (cached answers
+    aside) while the broker is down; on the laptop it signs the App JWT itself from `<app>/app.pem`, as before.
+    `devbox-git-credential status` (Devbox only) relays the broker's per-identity key report. The helper caches App answers per
     repository on tmpfs (`devbox-agent-<uid>/`, never under `$HOME`) because a mint is two API round trips;
     a failure is never cached. Nothing exports `GH_TOKEN`; `gh auth
   login` is rejected by design (`docs/secrets.md`). `devbox-agent/fenced/` holds the `git` shim and is on an
@@ -292,6 +303,21 @@ docs.
     because the distro's file prepends `~/.local/bin` *after* `~/.bashrc` and so put the real `claude`/`omp`/`codex`
     ahead of the launchers in every interactive `ssh devbox`, herdr pane and `./bin/devbox shell`; `devbox.sh`
     therefore asserts the order (move to front) instead of prepending only when absent
+- `host/devbox-broker` - the GitHub App token broker, the one file that runs on the workstation outside the container
+  (its own top-level directory so the container's read-only `container/`/`home/` mounts never carry host code):
+  installed root-owned into `/usr/local/libexec/devbox-broker` by `broker setup`, started per connection by
+  `devbox-broker.socket` (`Accept=yes`, `root:devbox` 0660, `MaxConnections=16`) as `devbox-broker@.service`
+  (`DynamicUser`, empty capability set, `ProtectSystem=strict`, `@system-service` syscall filter, `RuntimeMaxSec=60`),
+  stdin and stdout on the socket, stderr to the journal (`journalctl -t devbox-broker`). Reads one JSON line of at most
+  4 KiB within 10 s, validates owner, repository and the candidate slugs, and for each candidate in order in
+  `/etc/devbox-broker/apps.conf` (`<slug> <app-id> <api-url>`, root-owned, the API URL pinned there - never taken from
+  the request) asks `GET /repos/{o}/{r}/installation` with an RS256 JWT signed from `$CREDENTIALS_DIRECTORY/<slug>.pem`
+  (`LoadCredentialEncrypted=`, one line per `keys/<slug>.cred` that exists, since a missing file fails every
+  instance), then mints a token restricted to that one repository; answers `{ok:true,none:true}` when no App is
+  installed and `{ok:false,error}` otherwise, always exit 0, logging one line per request without any secret. It moves
+  key custody (keys unreadable from the container, minting cut off on the host, every mint logged where an agent cannot
+  edit it), never authority: anything running as uid 1001 can still mint for any repository an App is installed on
+  (`docs/secrets.md`, `docs/security.md`). bash >= 4 (associative arrays): host-only
 - `container/devbox-ports` - symlinked to `/usr/local/bin` by the `Dockerfile`, so a host edit is live
   without a rebuild; mirrors published project ports onto the container's own `127.0.0.1`
 - `container/agent-context` - `apply|check devbox|laptop <template-dir>`, run
@@ -323,7 +349,7 @@ docs.
   bodies, `cli/lib/` the shared functions, `cli/initialize.sh` the shared constants; `bin/devbox` is the
   generated, committed result. Commands by group:
   - **Workstation** (Linux host outside a container only): `env`, `start`, `stop`, `rebuild`, `bootstrap`,
-    `skills`, `shell`, `sessions`, `logs`, `hook`, `update`, `keys`, `docker setup`
+    `skills`, `shell`, `sessions`, `logs`, `hook`, `update`, `keys`, `docker setup`, `broker setup`, `broker key`
   - **Laptop** (macOS only): `deploy`, `sync omp`, `sync claude`, `sync identities`, `agent install`
   - **Both**: `install`, `doctor` (`host` or `laptop`, defaulting to the side the machine is), `completions
     [bash|zsh]` (the `[host]` of `deploy`/`sync` completes from `~/.ssh/config`)
@@ -397,6 +423,28 @@ docs.
     bind mount's `config.json` and `cli-plugins` are never read or run on the host. `doctor host` checks sshd's
     effective config unprivileged (`sshd -T` against a throwaway ed25519 host key, as `user=dev`), after first
     flagging a stale or missing drop-in file
+  - `devbox broker setup` (`cli/lib/broker_setup.sh`, `BROKER_`-prefixed names because `cli/lib` shares one namespace
+    with `docker_setup.sh`) - needs `sudo` and `docker setup` done, idempotent, `--check` reports only: installs
+    `libtss2-rc0t64` (`systemd-creds` sees the TPM2 only as `partial` without it), `socat`, `jq`, `openssl`, `curl`;
+    `systemd-creds setup` when `/var/lib/systemd/credential.secret` is missing (never replaced: that would orphan every
+    key); root-owned 755 `/etc/devbox-broker`, its `keys/` (each `.cred` 0600) and the libexec dir, so `doctor host`
+    can stay unprivileged; renders `apps.conf` from the registry read **as `dev`** (`as_dev cat`, then the checkout's
+    `devbox-identities` sourced with `HOME=/home/dev` - root never follows a bind-mount path) and shows the file or a
+    diff and asks `[y/N]` on a terminal before writing it, since the API URL decides where a signed JWT goes and the
+    registry is agent-writable (a file naming no App needs no answer, so a first install proceeds before the registry
+    exists); installs the script and both units, restarting the socket when its unit changed; patches
+    `DEVBOX_BROKER_SOCKET_DIR`; ends with a `status` round trip as `dev`. `devbox broker key <slug>` - needs `sudo`, a
+    slug in `apps.conf` and the PEM on stdin: on a terminal read with echo off up to the `-----END ... PRIVATE KEY-----`
+    line, because `sudo` needs that terminal for its password, so `ssh host 'sudo ...' < key.pem` cannot work (the
+    documented route is `ssh -t <workstation> 'cd ~/devbox && sudo ./bin/devbox broker key <slug>'` and a paste);
+    checks it with `openssl` (RSA, <= 64 KiB), prints its `SHA256:` fingerprint as GitHub shows it, encrypts it with
+    `systemd-creds encrypt --with-key=auto --name=<slug>.pem` into a staging file in `keys/`, decrypts that back
+    before `mv`-ing it into place (a failed run keeps the old key), re-renders the service unit and asks the broker
+    whether it holds the key. Rotation is documented, not automated (`docs/secrets.md#rotating-an-app-key`).
+    `doctor host` (`doctor_broker`) fails on an inactive socket, a script or unit differing from the checkout's
+    render, `apps.conf` disagreeing with the registry read in the container (a differing API URL called out loudly),
+    an `app.pem` left on the bind mount, or a failed `status` round trip from inside the container or a configured
+    identity without a key - then points at `sudo ./bin/devbox broker setup --check` for what needs root
   - `devbox sync omp` - applies the repo's preset, `home/.omp/agent/config.yml`, to both machines: the laptop's
     `~/.omp/agent/config.yml` first (a differing one kept as `config.yml.bak`, since OMP may have written a
     change there that never reached the preset), then the Devbox's over `Host devbox` (one `.bak` kept there);
@@ -480,7 +528,7 @@ docs.
     bootstrap) or `/etc/codex/config.toml` is missing (rebuild).
     `file_mode` (`cli/lib/machine.sh`) uses perl because BSD and GNU `stat` disagree and both can be on a macOS
     PATH
-  - `devbox deploy` - rsync of an allowlist, not the tree: only `bin/`, `container/`, `home/`, `Dockerfile`,
+  - `devbox deploy` - rsync of an allowlist, not the tree: only `bin/`, `container/`, `home/`, `host/`, `Dockerfile`,
     `docker-compose.yml` and `.env.example` (`.DS_Store` excluded inside them), with `--delete --delete-excluded`, so
     anything else on the workstation (`docs/`, `.agents/`, `Makefile`, editor configs, leftovers of earlier deploys)
     is removed and only the protected host state survives: `/.env`, `/data/`, `/docker-compose.override.yml`,

@@ -90,7 +90,12 @@ laptop's 1Password agent, forwarded per connection with `ssh -A devbox`; agent g
 `claude`/`omp`/`codex` launchers rewrite their git to HTTPS with a repo-scoped token and bot author, unsigned. Agents
 write only through each identity's GitHub App (one per identity, personal included); every PAT is read-only,
 so a repo without the App is clone/fetch only. Their `gh` on a repo the App covers uses the same App token,
-so PRs carry the bot author too. Full mechanism: `docs/git.md`, `docs/secrets.md#permissions-per-token`.
+so PRs carry the bot author too. The App private keys are not in the container either: a token broker on the
+workstation (`host/devbox-broker`, socket-activated, keys sealed with `systemd-creds`) mints each token for the
+Devbox's credential helper over a read-only socket mount. That moves key custody, not authority - anything running as
+`dev` can still get a token for any repository an App is installed on - and with the broker down, agent git over
+HTTPS fails closed. Full mechanism: `docs/git.md`, `docs/secrets.md#permissions-per-token`,
+`docs/secrets.md#-github-app-token-broker`.
 
 ## Two optional extras, not installed by default
 

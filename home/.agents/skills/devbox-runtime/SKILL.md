@@ -128,6 +128,11 @@ container. herdr restores the pane layout, not the processes.
   names the identity and whether an App or the PAT answers, before you conclude that a permission is missing. A
   read-only PAT can't push: the identity needs its App installed on that repository. Tell the user; don't swap
   credentials.
+- **Where App tokens come from:** on the Devbox the App private keys are not in the container; a token broker on the
+  workstation mints each token (`devbox-git-credential status` shows which identities it serves). A git or `gh` error
+  naming the token broker (socket missing, no answer) is the host's: report it to the user, who fixes it there with
+  `sudo ./bin/devbox broker setup`. Don't look for an `app.pem`, ask for one, or fall back to another credential. On
+  the laptop the helper mints locally from each identity's `app` directory.
 - **Wrong author on a commit:** a clone's own `[user]` section outranks the agent author (`git config --local --list`),
   and a commit made outside the fence (above) carries the user's `~/.gitconfig` identity. Report it rather than
   rewriting history.

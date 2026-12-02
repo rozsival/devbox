@@ -236,7 +236,9 @@ treats an explicit one as deliberate.
   by installing the App, never by widening the PAT. The App holds the write set (`contents`, `pull-requests`,
   `issues`, `actions` write; `checks`, `statuses` read; `workflows` write only if agents push
   `.github/workflows/`); a permission change applies only after the installation's owner accepts it and the
-  cached token (≤30 min) expires.
+  cached token (≤30 min) expires. The laptop's helper mints locally from these files; the Devbox's never reads an
+  `app.pem` - it asks the workstation's token broker, which holds the keys (`docs/secrets.md#-github-app-token-broker`),
+  so a key on the laptop is a separate custody from the broker's and is revoked separately.
 
 Check: `./bin/devbox doctor laptop` validates every identity's own token (`devbox-gh-token --identity <slug>`,
 with `GH_HOST` set to that identity's host, for every identity) against its host, each `app.pem` as a key;
