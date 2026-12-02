@@ -37,7 +37,8 @@ Each version lives in one place, the `ARG` named below; the `Dockerfile` is the 
 | Compose plugin        | `DOCKER_COMPOSE_VERSION`   | `/usr/local/lib/docker/cli-plugins/docker-compose`                     |
 | Buildx plugin         | `DOCKER_BUILDX_VERSION`    | `/usr/local/lib/docker/cli-plugins/docker-buildx`                      |
 
-Also from the Ubuntu archive: `git`, `git-lfs`, `starship`, `ripgrep`, `fd` (symlinked from `fdfind`), `jq`, `curl`,
+Also from the Ubuntu archive: `bash-completion` (see [Shell completion](#-shell-completion)), `git`, `git-lfs`,
+`starship`, `ripgrep`, `fd` (symlinked from `fdfind`), `jq`, `curl`,
 `rsync`, `build-essential`, `python3`, `openssh-server`/`-client`, `nano`, `less`, `procps`, `iproute2`, `socat` (backs
 `devbox-ports`, see [Project containers](#-project-containers)), and the headers Ruby and native gems build against
 (`libssl-dev`, `libyaml-dev`, `libffi-dev`, `libgmp-dev`, `zlib1g-dev`).
@@ -70,6 +71,28 @@ upstream renamed. After a merge: `./bin/devbox deploy <workstation> --start` (th
   daemon's version: upgrade the workstation's Docker first, then tick it.
 - **`skill-creator`** — `anthropics/skills` has no tags, so the PR proposes the branch head as a new commit. A skill is
   instructions an agent follows; read its diff before merging.
+
+## ⌨️ Shell completion
+
+Every interactive Devbox shell (`ssh devbox`, a herdr pane, `./bin/devbox shell`) completes on `<TAB>`. The image
+installs `bash-completion`, which Ubuntu's skeleton `~/.bashrc` and the package's `/etc/profile.d` script load, and with
+it the completions that `git`, `gh`, `docker-ce-cli` (`docker`, `docker compose`, `docker buildx`) and the archive tools
+ship.
+
+| Command                       | Where its completion comes from                                                                      |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `ssh`, `make`, `apt-get`, ... | `bash-completion` itself, in `/usr/share/bash-completion/completions`                                |
+| `git`, `gh`, `docker`         | Their own packages, in the same directory; `gh`'s goes through the `gh` shim on each `<TAB>`         |
+| `herdr`, `rustup`, `cargo`    | Generated at build time by the pinned binary into `/usr/local/share/bash-completion/completions`     |
+| `npm`, `pnpm`                 | Same, but the script asks the binary on each `<TAB>`, so it follows `nvm use`                        |
+| `terraform`                   | `complete -C /usr/local/bin/terraform terraform`, in the same directory                              |
+| `omp`, `codex`                | A stub there that runs `omp completions bash`/`codex completion bash` on the first `<TAB>` per shell |
+| `nvm`                         | `$NVM_DIR/bash_completion`, sourced by `home/.bashrc.d/devbox.sh` (nvm is a shell function)          |
+| `wt`                          | worktrunk's shell integration, installed by `bootstrap`                                              |
+
+OMP and Codex update themselves in `~/.local/bin`, so their scripts are never frozen into the image. Claude Code and
+`lazygit` ship no completion generator and complete file names only. A new tool that can print a bash completion gets
+one line in the Dockerfile's completion `RUN`, which fails the build on an empty file or a syntax error.
 
 ## 📍 Why tools live where they do
 
@@ -817,6 +840,12 @@ version manager in the image — bump `RUBY_VERSION` and rebuild.
 
 Expected — prompt, aliases and nvm loading are interactive-guarded in `home/.bashrc.d/devbox.sh`. `PATH` isn't guarded,
 so tools still resolve.
+
+### `<TAB>` completes nothing but file names?
+
+The image predates `bash-completion`: `./bin/devbox rebuild`. Still nothing in a new shell? Your `~/.bashrc` lost the
+skeleton's `bash_completion` block, which is what loads it in non-login shells: compare it with `/etc/skel/.bashrc`.
+See [Shell completion](#-shell-completion).
 
 ### `nvm is not compatible with the "NPM_CONFIG_PREFIX" environment variable` on every login?
 
