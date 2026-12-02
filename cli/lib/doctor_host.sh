@@ -289,6 +289,19 @@ doctor_host() {
     fail "project docker unreachable from the container - run: sudo ./bin/devbox docker setup --check"
   fi
 
+  # The entrypoint starts the devbox-ports watcher, which keeps localhost:<port>
+  # in step with what the project daemon publishes. A warning, not a failure:
+  # without it the box works and host.docker.internal:<port> still answers;
+  # only ports published since are missing from localhost. `status` is
+  # read-only and its "watcher running" line is the contract read here.
+  local ports_status
+  ports_status="$(compose exec -T "${SERVICE}" devbox-ports status 2>&1 || true)"
+  if [[ "${ports_status}" == *'watcher running'* ]]; then
+    log_success 'devbox-ports watcher running (project ports mirror onto localhost)'
+  else
+    log_warn "devbox-ports watcher not running - new project ports are not mirrored onto localhost; in the container: devbox-ports watch --detach"
+  fi
+
   # host.docker.internal is how everything in the container reaches a project
   # service, so an unresolvable name means every published port is unreachable
   # while both halves still look healthy. The daemon's publish address has to
