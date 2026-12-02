@@ -442,10 +442,14 @@ doctor_broker() {
   # The registry's side, from inside the container: per identity naming an
   # App, its app-id, the API its host implies, whether an app.pem is still on
   # the bind mount, and the directory - last, so `read` keeps it whole.
-  local registry registry_ok='true'
+  # A missing or broken registry (exit 3) was reported above and skips this
+  # comparison, as it skips everything identity-derived; a first install has
+  # none yet and an apps.conf without Apps.
+  local registry registry_rc=0
   # shellcheck disable=SC2016 # the body expands in the container
   registry="$(compose exec -T "${SERVICE}" bash -c '
     . "$HOME/.local/libexec/devbox-identities"
+    di_check >/dev/null 2>&1 || exit 3
     for slug in $(di_slugs); do
       app="$(di_get "${slug}" app)"
       [[ -n ${app} ]] || continue
@@ -454,12 +458,14 @@ doctor_broker() {
       [[ -e ${app}/app.pem || -L ${app}/app.pem ]] && pem=yes
       printf "%s %s %s %s %s\n" "${slug}" "${id:--}" "$(di_get "${slug}" api)" "${pem}" "${app}"
     done
-  ' 2>/dev/null)" || registry_ok='false'
+  ' 2>/dev/null)" || registry_rc=$?
 
   local conf_slugs=' ' slug id api pem app conf_id conf_api
   if [[ ! -r "${BROKER_APPS}" ]]; then
     fail "${BROKER_APPS} is missing:${setup}"
-  elif [[ "${registry_ok}" != 'true' ]]; then
+  elif ((registry_rc == 3)); then
+    log_warn "identity registry missing or invalid (above) - ${BROKER_APPS} not compared with it"
+  elif ((registry_rc != 0)); then
     fail 'could not read the identity registry inside the container to compare it with the broker'
   else
     while read -r slug id api pem app; do

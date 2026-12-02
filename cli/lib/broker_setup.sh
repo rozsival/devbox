@@ -275,8 +275,12 @@ broker_step_apps() {
     diff -u --label "${BROKER_APPS}" --label 'from the registry' <(printf '%s\n' "${current}") <(printf '%s\n' "${want}") >&2 || true
     return 0
   fi
-  # Confirmed by a human whenever it names an App: a file with none pins no URL.
-  if ((${#BROKER_REG_LINES[@]} > 0)); then
+  # Confirmed by a human whenever the old or the new file names an App: only
+  # going from no App to no App pins nothing. Emptying a file that names Apps
+  # asks too, since anything in the devbox can drop an `app` line or app-id.
+  local current_apps
+  current_apps="$(printf '%s\n' "${current}" | grep -cvE '^[[:space:]]*(#|$)' || true)"
+  if ((${#BROKER_REG_LINES[@]} > 0 || current_apps > 0)); then
     echo
     if [[ -f "${BROKER_APPS}" ]]; then
       log_info "${BROKER_APPS} would change:"
