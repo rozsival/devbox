@@ -49,6 +49,13 @@ services:
       # root-owned if it is missing, which the tmpfiles.d rule then re-owns -
       # until then the socket is simply absent and `docker` says so.
       - '${DEVBOX_DOCKER_SOCKET_DIR:-/run/devbox}:/run/devbox'
+      # The GitHub App token broker's socket directory (`sudo ./bin/devbox
+      # broker setup`): root-owned on the host, mounted read-only - connecting
+      # to the root:devbox 0660 socket needs no write access to the directory.
+      # The directory, not the socket, for the same reason as above: the socket
+      # unit recreates broker.sock whenever it restarts. Defaulted like the
+      # docker socket; until setup runs, the client finds no socket and fails.
+      - '${DEVBOX_BROKER_SOCKET_DIR:-/run/devbox-broker}:/run/devbox-broker:ro'
     tmpfs:
       - '/tmp:mode=1777'
     cap_drop:
