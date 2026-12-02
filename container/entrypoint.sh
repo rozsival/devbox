@@ -81,16 +81,22 @@ fi
 # -- 5. Project port mirror ---------------------------------------------------
 # Forwards live in this container's netns, so recreating it drops them while the
 # project containers - owned by the sibling daemon - keep running and keep their
-# published ports. Re-syncing here is what makes `devbox-ports` a thing the user
-# never has to remember after a rebuild. Best-effort: the daemon may not be
-# provisioned, and an unreachable one must not cost SSH access.
+# published ports. The watcher re-creates them: it syncs on every connect to the
+# daemon, then after every burst of container starts and stops, so no one ever
+# runs `devbox-ports` by hand. No synchronous sync before it: the watcher's
+# first one makes it redundant, and keeping every docker call off this path
+# means a hung daemon socket can never delay sshd. `--detach` returns within a
+# second; the watcher runs in its own session, re-parented to tini, which reaps
+# it. Best-effort: the daemon may not be provisioned or up yet - the watcher
+# waits for it with backoff - and a watcher that fails to start must not cost
+# SSH access.
 #
 # DOCKER_HOST is passed explicitly: ~/.bashrc.d/devbox.sh exports it for shells,
 # and PID 1 is not one.
-if DOCKER_HOST='unix:///run/devbox/docker.sock' /usr/local/bin/devbox-ports >/dev/null 2>&1; then
-  log_success 'Mirrored the project daemon ports onto 127.0.0.1.'
+if DOCKER_HOST='unix:///run/devbox/docker.sock' /usr/local/bin/devbox-ports watch --detach >/dev/null 2>&1; then
+  log_success 'Started the project port watcher (devbox-ports watch).'
 else
-  log_info 'No project ports mirrored (the project daemon is not reachable yet).'
+  log_warn 'The project port watcher did not start; run devbox-ports status in a shell.'
 fi
 
 # -- 6. moshi-hook daemon -----------------------------------------------------
