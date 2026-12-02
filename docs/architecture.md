@@ -20,27 +20,30 @@ flowchart LR
   C --- V["/home/dev<br/>bind mount of DEVBOX_DATA_DIR"]
   C -->|" /run/devbox/docker.sock "| D["rootless dockerd<br/>host user dev"]
   D --> J["project containers<br/>ports on docker0"]
+  C -->|" /run/devbox-broker/broker.sock "| B["token broker<br/>App keys, per-request sandbox"]
+  B -->|" HTTPS "| G["GitHub API"]
 ```
 
 > [!IMPORTANT]
 > The container **is** the sandbox. Agents running with bypassed permissions reach the project tree, the internet and
 > a rootless project Docker daemon — never the host filesystem, never the host's root Docker daemon, and never a
-> private key: the box holds public keys only. It contains authority, not data: outbound internet is unrestricted, and
+> private key: the box holds public keys only, and the GitHub App keys stay with the token broker on the host. It contains authority, not data: outbound internet is unrestricted, and
 > so is the LAN; the host's own services and the Tailnet overlay are not reachable. See [Security model](security.md).
 
 ## 🧩 Components
 
-| Component                      | Where                                                 | Role                                                                                                                                                               |
-| ------------------------------ | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `devbox` container             | `docker-compose.yml`, `Dockerfile`                    | `ubuntu:26.04` plus the pinned toolchain; runs as `dev`, `cap_drop: [ALL]`, `no-new-privileges`                                                                    |
-| `sshd`                         | `container/sshd_config`                               | Unprivileged, pubkey-only, container port `2222`, published as `${BIND_ADDR}:2223` and `127.0.0.1:2223`                                                            |
-| `/home/dev`                    | `${DEVBOX_DATA_DIR}` on the host, also `/home/dev`    | Bind mount: dotfiles, keys, `~/.config/devbox`, `~/projects`, project Docker data — survives rebuilds                                                              |
-| `/opt/devbox/{container,home}` | `./container`, `./home` mounted read-only             | Entrypoint, bootstrap and the templates bootstrap installs into `/home/dev`                                                                                        |
-| Project Docker daemon          | Host user `dev` (uid 1001), `/run/devbox/docker.sock` | Rootless `dockerd` from `sudo ./bin/devbox docker setup`; the socket _directory_ is bind-mounted in                                                                |
-| `devbox-docker-firewall`       | nftables table plus a systemd unit on the host        | Keeps published project ports off every interface but loopback and `docker0`, the host's own services away from the Devbox, and the Devbox off the Tailnet overlay |
-| Identity registry              | `~/.config/devbox/identities.conf`                    | Who the box is, per account and directory tree; read only through `devbox-identities`                                                                              |
-| Agent launchers                | `~/.local/libexec/devbox-agent`                       | `claude`/`omp`/`codex` symlinks that fence agent git to HTTPS, a bot author and per-operation tokens                                                               |
-| `./bin/devbox`                 | `cli/` → generated `bin/devbox`                       | One CLI for workstation and laptop; see [CLI reference](cli.md)                                                                                                    |
+| Component                      | Where                                                 | Role                                                                                                                                                                                                                              |
+| ------------------------------ | ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `devbox` container             | `docker-compose.yml`, `Dockerfile`                    | `ubuntu:26.04` plus the pinned toolchain; runs as `dev`, `cap_drop: [ALL]`, `no-new-privileges`                                                                                                                                   |
+| `sshd`                         | `container/sshd_config`                               | Unprivileged, pubkey-only, container port `2222`, published as `${BIND_ADDR}:2223` and `127.0.0.1:2223`                                                                                                                           |
+| `/home/dev`                    | `${DEVBOX_DATA_DIR}` on the host, also `/home/dev`    | Bind mount: dotfiles, keys, `~/.config/devbox`, `~/projects`, project Docker data — survives rebuilds                                                                                                                             |
+| `/opt/devbox/{container,home}` | `./container`, `./home` mounted read-only             | Entrypoint, bootstrap and the templates bootstrap installs into `/home/dev`                                                                                                                                                       |
+| Project Docker daemon          | Host user `dev` (uid 1001), `/run/devbox/docker.sock` | Rootless `dockerd` from `sudo ./bin/devbox docker setup`; the socket _directory_ is bind-mounted in                                                                                                                               |
+| `devbox-docker-firewall`       | nftables table plus a systemd unit on the host        | Keeps published project ports off every interface but loopback and `docker0`, the host's own services away from the Devbox, and the Devbox off the Tailnet overlay                                                                |
+| GitHub App token broker        | `host/devbox-broker`, socket-activated on the host    | Holds the App private keys outside the container and mints per-repository installation tokens for the credential helper over `/run/devbox-broker/broker.sock`, mounted read-only ([Secrets](secrets.md#-github-app-token-broker)) |
+| Identity registry              | `~/.config/devbox/identities.conf`                    | Who the box is, per account and directory tree; read only through `devbox-identities`                                                                                                                                             |
+| Agent launchers                | `~/.local/libexec/devbox-agent`                       | `claude`/`omp`/`codex` symlinks that fence agent git to HTTPS, a bot author and per-operation tokens                                                                                                                              |
+| `./bin/devbox`                 | `cli/` → generated `bin/devbox`                       | One CLI for workstation and laptop; see [CLI reference](cli.md)                                                                                                                                                                   |
 
 `network_mode: bridge` keeps the container on `docker0`, the one interface the project-port boundary admits, and which
 — unlike a compose-managed bridge — is not removed by `docker compose down`.
@@ -85,6 +88,7 @@ All three land as `dev` in `/home/dev`. Details: [Connecting](connecting.md).
 | `cli/`                                        | The CLI source: `bashly.yml` (commands), `commands/` (bodies), `lib/` (shared functions)                                                                                                                                                                                                      |
 | `bin/devbox`                                  | The CLI, generated by bashly and committed — never hand-edited ([CLI reference](cli.md))                                                                                                                                                                                                      |
 | `container/`                                  | `entrypoint.sh` (PID 1), `bootstrap.sh` (user setup), `skills.sh` (optional), `sshd_config`, `devbox-ports`, `agent-context` (installs and checks the agent context on both machines), `codex-config.toml` (Codex's system config, symlinked to `/etc/codex/config.toml` by the `Dockerfile`) |
+| `host/`                                       | What runs on the workstation outside the container: `devbox-broker`, the GitHub App token broker, installed root-owned by `sudo ./bin/devbox broker setup`                                                                                                                                    |
 | `home/`                                       | Templates installed into `/home/dev` by bootstrap (and onto the laptop by `devbox agent install`)                                                                                                                                                                                             |
 | `home/.config/devbox/identities.conf.example` | Identity registry template — you copy it to `~/.config/devbox/identities.conf`; nothing seeds it                                                                                                                                                                                              |
 | `home/.local/libexec/devbox-identities`       | The one reader of `identities.conf`: sourceable library and CLI                                                                                                                                                                                                                               |
@@ -99,8 +103,8 @@ All three land as `dev` in `/home/dev`. Details: [Connecting](connecting.md).
 | `.claude/skills/`                             | Symlinks to `.agents/skills/` — the one skills directory Claude Code reads                                                                                                                                                                                                                    |
 | `CLAUDE.md`                                   | Imports `AGENTS.md` for Claude Code                                                                                                                                                                                                                                                           |
 
-`devbox deploy` ships only what builds and runs the container and the CLI that drives it: `bin/`, `container/`, `home/`,
-`Dockerfile`, `docker-compose.yml` and `.env.example`. Everything else here — `docs/`, `.agents/`, `.claude/`, `cli/`,
+`devbox deploy` ships only what builds and runs the container, the host-side broker and the CLI that drives them:
+`bin/`, `container/`, `home/`, `host/`, `Dockerfile`, `docker-compose.yml` and `.env.example`. Everything else here — `docs/`, `.agents/`, `.claude/`, `cli/`,
 `Makefile` and the editor and formatter configs — stays on the laptop, and the workstation's checkout is pruned to match
 ([CLI reference](cli.md#devbox-deploy)).
 

@@ -56,14 +56,15 @@ There is no CI and no test suite: `make check` proves the source, and a change i
 7. **Commits** — [Conventional Commits v1.0.0](https://www.conventionalcommits.org/en/v1.0.0/), lowercase, no final
    punctuation, ≤ 100 characters.
 8. **No private keys in the container** — identities are public keys only; agent git goes over HTTPS through the
-   launcher; manual work forwards the 1Password agent — see [Git identities](git.md).
+   launcher, its GitHub App tokens minted by the host-side token broker that holds the App keys; manual work forwards
+   the 1Password agent — see [Git identities](git.md).
 9. **Docs** — follow the [documentation conventions](README.md#-documentation-conventions); when a command or default
    changes, update the owning page and the matching skill together.
 
 ## 🚚 Shipping a change
 
 There are no releases: `./bin/devbox deploy` rsyncs the runtime files of the working tree to `~/devbox` on the
-workstation — an allowlist (`bin/`, `container/`, `home/`, `Dockerfile`, `docker-compose.yml`, `.env.example`), with
+workstation — an allowlist (`bin/`, `container/`, `home/`, `host/`, `Dockerfile`, `docker-compose.yml`, `.env.example`), with
 everything else on the remote removed except `.env`, `data/`, `docker-compose.override.yml`, `docker-compose.tailnet.yml`
 and `.git/` — and `--start`
 applies it. A new runtime path must be added to the `filters` array in `cli/commands/deploy.sh`, or it never ships. It

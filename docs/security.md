@@ -18,6 +18,7 @@
 | No host services           | `devbox-docker-firewall`: the Devbox bridge reaches only the project daemon's ports; dev's uid and its subordinate uids — the daemon, its containers, `--network host` ones included — no host address, loopback included, but the DNS stub |
 | No password auth           | `PubkeyAuthentication yes`, `PasswordAuthentication no`, `UsePAM no`                                                                                                                                                                        |
 | No private keys at rest    | Devbox holds no SSH private key; `AllowAgentForwarding yes` only lets `ssh -A devbox` borrow the laptop's forwarded 1Password agent for one connection                                                                                      |
+| No GitHub App keys         | The workstation's token broker holds them (`/etc/devbox-broker`, `systemd-creds`-encrypted) and mints per-repository tokens over a root-owned socket the container mounts read-only ([Secrets](secrets.md#-github-app-token-broker))        |
 
 ## 👤 No root process at runtime
 
@@ -39,42 +40,52 @@ ssh <workstation> 'cd ~/devbox && ./bin/devbox logs | grep "Server listening"'  
 
 Authority is enumerated, not ambient: each credential is scoped, separately revocable, separately attributable.
 
-| Purpose                                          | Credential                                                               | Reach                                                    |
-| ------------------------------------------------ | ------------------------------------------------------------------------ | -------------------------------------------------------- |
-| Agent git where the App is installed (push)      | per-repository GitHub App installation token, one App per identity       | one repo, 1h                                             |
-| Agent git elsewhere (clone, fetch only)          | the identity's fine-grained PAT, read-only                               | its named repos, read-only                               |
-| Manual git, incl. signing (you)                  | the laptop's 1Password agent, forwarded per connection (`ssh -A devbox`) | same as your laptop; the container stores no private key |
-| Agent `gh` on one repository (PRs, issues, runs) | that repository's GitHub App installation token, else the PAT below      | App: one repo, 1h (cached ≤30 min on tmpfs)              |
-| Dashboards, CI, issues, account-wide `gh`        | one read-only fine-grained PAT per GitHub account                        | named repos, read-only                                   |
-| LLM inference                                    | per-project GCP service-account key                                      | one dev project, predict-only                            |
-| Agent MCP connections (HTTP, static bearer)      | one `MCP_TOKEN_<NAME>` per MCP server, in `secrets.env`                  | whatever that one server exposes; no expiry              |
-| Project secrets                                  | that project's `.env`                                                    | one project                                              |
+| Purpose                                          | Credential                                                                                                   | Reach                                                    |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------- |
+| Agent git where the App is installed (push)      | per-repository GitHub App installation token, one App per identity, minted by the workstation's token broker | one repo, 1h                                             |
+| Agent git elsewhere (clone, fetch only)          | the identity's fine-grained PAT, read-only                                                                   | its named repos, read-only                               |
+| Manual git, incl. signing (you)                  | the laptop's 1Password agent, forwarded per connection (`ssh -A devbox`)                                     | same as your laptop; the container stores no private key |
+| Agent `gh` on one repository (PRs, issues, runs) | that repository's GitHub App installation token, else the PAT below                                          | App: one repo, 1h (cached ≤30 min on tmpfs)              |
+| Dashboards, CI, issues, account-wide `gh`        | one read-only fine-grained PAT per GitHub account                                                            | named repos, read-only                                   |
+| LLM inference                                    | per-project GCP service-account key                                                                          | one dev project, predict-only                            |
+| Agent MCP connections (HTTP, static bearer)      | one `MCP_TOKEN_<NAME>` per MCP server, in `secrets.env`                                                      | whatever that one server exposes; no expiry              |
+| Project secrets                                  | that project's `.env`                                                                                        | one project                                              |
 
-Notably absent: any 1Password account (`op` isn't installed), any GitHub private key, any Google user credential. See
-[Secrets](secrets.md).
+Notably absent: any 1Password account (`op` isn't installed), any GitHub private key — SSH or App — and any Google user
+credential. See [Secrets](secrets.md).
 
 ## 🔍 What an agent inside the Devbox can reach
 
 **Can**: the whole `/home/dev` tree — every identity's public keys (useless without the laptop's forwarded agent), every
-identity's `gh` token, each configured App's private key, every MCP server token, every project's `.env` and GCP key —
-plus the internet, the LAN (Tailnet peers included, at their LAN addresses) and the rootless project Docker daemon
-([Docker](docker.md)).
+identity's `gh` token, every MCP server token, every project's `.env` and GCP key — plus the internet, the LAN (Tailnet
+peers included, at their LAN addresses), the rootless project Docker daemon ([Docker](docker.md)) and the token broker's
+socket, which mints an installation token for any repository an App is installed on.
 
 **Cannot**: the host filesystem outside the data dir and world-readable paths, the host's **root** Docker daemon, the
 host's own services (its sshd included), other Tailnet machines over the overlay beyond the ports `DEVBOX_TAILNET_ALLOW`
 names (accepted limits 1 and 8 name the routes that remain), the Devbox container's own lifecycle, root inside the
-container, any unpublished port, and any 1Password vault.
+container, any unpublished port, any 1Password vault, and the GitHub App private keys — they stay with the broker on the
+host, encrypted, decrypted only into a sandboxed per-request process the container cannot see.
 
-The consequence: an agent with shell access can push through the same App token `git`/`gh` already resolve, and read
-each configured App's private key, every identity's PAT, and every project's `.env` and GCP key directly. None of that
+The consequence: an agent with shell access can push through the same App token `git`/`gh` already resolve, ask the
+broker for a token for any other repository an App is installed on, and read every identity's PAT, and every project's
+`.env` and GCP key directly. What it cannot take is an App's key: a token it obtains expires within the hour, and the
+host can stop minting (`systemctl stop devbox-broker.socket`) and audits every request in its journal. None of that
 writes as you: every PAT is read-only, so a stolen one reads what it names and nothing more, and every write an agent
 makes carries an App's bot. Your own GitHub push authority stays out of reach — no private key to steal — unless an
 `ssh -A devbox` connection is open (accepted limit 2). An MCP server token is the exception to "read-only": an agent can
 read every one from `secrets.env`, and each does whatever its server lets a client do, until that server revokes it.
 
 > [!IMPORTANT]
-> Treat a compromise as "revoke every identity's PAT and App key, every MCP server token, plus the service-account key,"
-> not "rebuild a laptop."
+> Treat a compromise as "revoke every identity's PAT, every MCP server token, plus the service-account key, and stop the
+> broker until it is cleaned up," not "rebuild a laptop." The App keys need rotating only if one was ever on the bind
+> mount — an `app.pem` from before the broker, which backups may still hold.
+
+> [!NOTE]
+> The broker moves custody, not authority. Live authority is unchanged: anything running as uid/gid 1001 — every agent,
+> a project container that bind-mounts the socket, dev's processes on the host — can still get a token for any
+> repository an App is installed on, and the journal cannot tell one agent from another. It narrows nothing an agent
+> may do today; it takes away the key, which would have outlived the compromise.
 
 ## ⚠️ Accepted limits
 
@@ -103,9 +114,11 @@ These are known and deliberate, not gaps to be closed later:
 3. **No isolation between projects.** One container, one `dev` user, one bind mount: an agent in project A can read
    project B's `.env` and GCP key. Cloning something less trusted is where per-project containers or separate users stop
    being over-engineering.
-4. **Secrets are plaintext at rest.** `.env` files, `gh` tokens, MCP server tokens, key files and the Claude Code and
-   Codex logins (`~/.claude/.credentials.json`, `~/.codex/auth.json`) are unencrypted on the workstation's disk,
-   readable by the host user. Workstation disk encryption and host account hygiene are part of this security model, not
+4. **Secrets are plaintext at rest.** `.env` files, `gh` tokens, MCP server tokens, GCP key files and the Claude Code
+   and Codex logins (`~/.claude/.credentials.json`, `~/.codex/auth.json`) are unencrypted on the workstation's disk,
+   readable by the host user. The GitHub App keys are the exception: the broker keeps them encrypted with
+   `systemd-creds` (the host key in `/var/lib/systemd/credential.secret`, plus the TPM2 where usable), so root — not the
+   bind mount, not its backups — is what can read them. Workstation disk encryption and host account hygiene are part of this security model, not
    separate.
 5. **The project Docker daemon widens reach to the `dev` account.** Anything in the container can start a container
    through that socket, including one bind-mounting a host path — but only as unprivileged `dev`: world-readable host
@@ -292,5 +305,5 @@ The SSH keys are 1Password items, not files, so the laptop carries no key — bu
 `~/.ssh/authorized_keys`. What the laptop **does** hold in plaintext, if `./bin/devbox agent install` ran there, is the
 agent's own credentials: one `GH_TOKEN_<SLUG>` per identity and one `MCP_TOKEN_<NAME>` per MCP server in
 `~/.config/devbox/secrets.env`, and each configured identity's App pem under its own `app` directory. Revoke every
-identity's PAT, rotate every App private key and rotate each MCP server token at its server — same list as a container
-compromise above.
+identity's PAT, delete the laptop's App private keys on GitHub — the Devbox's broker holds keys of its own, so it keeps
+working ([Rotating an App key](secrets.md#rotating-an-app-key)) — and rotate each MCP server token at its server.

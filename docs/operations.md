@@ -14,11 +14,11 @@
 ./bin/devbox deploy <workstation> --start
 ```
 
-Repeatable and non-destructive: `.env`, `docker-compose.override.yml`, `docker-compose.tailnet.yml`, `data/`, `.git/`, `${DEVBOX_DATA_DIR}`, identity
+Repeatable and non-destructive: `.env`, `docker-compose.override.yml`, `docker-compose.tailnet.yml`, `data/`, `.git/`, `${DEVBOX_DATA_DIR}`, the broker's keys, identity
 public keys and the sshd host key survive; `bootstrap` re-runs as a no-op. Verify with `./bin/devbox keys` — public keys
 and host-key fingerprint must match before and after.
 
-Only the runtime files travel (`bin/`, `container/`, `home/`, `Dockerfile`, `docker-compose.yml`, `.env.example`), and
+Only the runtime files travel (`bin/`, `container/`, `home/`, `host/`, `Dockerfile`, `docker-compose.yml`, `.env.example`), and
 the workstation's copy is pruned to that list, so `docs/`, `.agents/` and the like are never there. `deploy` needs GNU
 rsync on the laptop (`brew install rsync`) — see the [CLI reference](cli.md#devbox-deploy). `--start` is `start` on the
 workstation: it applies the synced repo to the container. `./bin/devbox update` is the other direction — it upgrades OMP,
@@ -36,6 +36,10 @@ files. `doctor` flags a stale ruleset, firewall unit or drop-in and sshd's effec
 > a container slower to stop; one without a restart policy stays down until its `docker compose up -d`. The Devbox
 > itself runs on the host's root daemon and keeps going. Re-runs are no-ops once everything is current.
 
+A deploy that changes `host/devbox-broker` or `cli/lib/broker_setup.sh` (the broker's units) needs
+`sudo ./bin/devbox broker setup` the same way; `doctor` flags an installed script or unit that differs from the checkout.
+A registry change that adds an App or moves an identity to another host needs it too, to update `apps.conf`.
+
 Use `rebuild` over `start` for a cache-free image after a pinned version changes:
 
 ```bash
@@ -52,6 +56,10 @@ ssh <workstation> 'cd ~/devbox && ./bin/devbox rebuild && ./bin/devbox doctor'
 - the sshd host key
 - `~/.config/gh`
 - the whole `~/projects` tree
+
+The GitHub App private keys are not among them: the token broker keeps them on the host, encrypted under
+`/etc/devbox-broker/keys`, with `apps.conf` beside them. That directory is outside the data dir and every backup of it;
+losing it costs a new key per App ([Rotating an App key](secrets.md#rotating-an-app-key)), nothing more.
 
 A bind mount (not a named volume) lets `tar` back it up and the host user (same UID) inspect it. Rebuilds keep
 everything, including the client's `known_hosts` entry.
@@ -152,6 +160,13 @@ Run inside a pipeline, its `cd` happens in a subshell. Run it directly.
 
 Project daemon is down or never provisioned. On the host: `sudo ./bin/devbox docker setup --check`, then
 `systemctl --user --machine=dev@.host status docker` for the daemon's own log.
+
+### `the token broker's socket /run/devbox-broker/broker.sock is missing`
+
+Agent git and `gh` in the Devbox fail closed without the broker — reads included. On the host,
+`systemctl status devbox-broker.socket`, then `sudo ./bin/devbox broker setup --check`. If the socket is there on the
+host but not in the container, the container predates the mount: `./bin/devbox start`. One request's own log:
+`journalctl -t devbox-broker`.
 
 ### A project's bind mount is empty
 

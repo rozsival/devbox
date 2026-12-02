@@ -31,6 +31,7 @@ ssh -N -L 5173:localhost:5173 devbox # reach a dev server
 ssh devbox 'cd projects/app && docker compose up -d && devbox-ports'  # project containers on localhost
 ssh <workstation> 'cd ~/devbox && ./bin/devbox doctor'
 ssh <workstation> 'cd ~/devbox && ./bin/devbox sessions'   # who is connected (a recreate kills them)
+ssh -t <workstation> 'cd ~/devbox && sudo ./bin/devbox broker key <slug>'   # import an App key (paste it)
 ./bin/devbox sync omp                # apply the repo's OMP preset to this laptop and the devbox
 ./bin/devbox sync claude             # merge the repo's Claude Code preset into this laptop's and the devbox's settings
 ./bin/devbox install                 # devbox on the PATH, with bash completion (deploy does the workstation)
@@ -46,14 +47,14 @@ it), **laptop** commands only on macOS, and `install`, `doctor` and `completions
 wrong side exits with a one-line message naming the right one. Log prefixes `[INFO]`, `[OK]`, `[WARN]`, `[ERROR]` are
 the same on both.
 
-| Group       | Commands                                                                                                                        | Side guard                                        |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
-| Workstation | `env`, `start`, `stop`, `rebuild`, `bootstrap`, `skills`, `shell`, `sessions`, `logs`, `hook`, `update`, `keys`, `docker setup` | Linux host that runs the container, not inside it |
-| Laptop      | `deploy`, `sync omp`, `sync claude`, `sync identities`, `agent install`                                                         | macOS only                                        |
-| Both        | `install`, `doctor`, `completions`                                                                                              | Either side                                       |
+| Group       | Commands                                                                                                                                                      | Side guard                                        |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| Workstation | `env`, `start`, `stop`, `rebuild`, `bootstrap`, `skills`, `shell`, `sessions`, `logs`, `hook`, `update`, `keys`, `docker setup`, `broker setup`, `broker key` | Linux host that runs the container, not inside it |
+| Laptop      | `deploy`, `sync omp`, `sync claude`, `sync identities`, `agent install`                                                                                       | macOS only                                        |
+| Both        | `install`, `doctor`, `completions`                                                                                                                            | Either side                                       |
 
 `./bin/devbox --help` lists them, `./bin/devbox <command> --help` shows one command's flags, and `--version`/`-v` prints
-the version. `docker`, `sync` and `agent` are only groups: bare, they print their subcommands.
+the version. `docker`, `broker`, `sync` and `agent` are only groups: bare, they print their subcommands.
 
 ```bash
 ./bin/devbox --help
@@ -94,6 +95,8 @@ env` and `.env.example`.
 | `update`                 | Upgrade OMP, Claude Code, Codex and moshi-hook inside the running container, then restart the moshi-hook daemon; no rebuild — see [`devbox update`](#devbox-update)  |
 | `keys`                   | Print the installed identity public keys and the sshd host-key fingerprint — see [`devbox keys`](#devbox-keys)                                                       |
 | `docker setup [--check]` | Provision the rootless project Docker daemon (needs sudo) — see [`devbox docker setup`](#devbox-docker-setup)                                                        |
+| `broker setup [--check]` | Install the GitHub App token broker (needs sudo) — see [`devbox broker setup`](#devbox-broker-setup)                                                                 |
+| `broker key <slug>`      | Import one identity's App private key into the broker (needs sudo) — see [`devbox broker key`](#devbox-broker-key)                                                   |
 
 ### `devbox env`
 
@@ -194,6 +197,49 @@ What it provisions:
 
 Finish with `./bin/devbox rebuild` as your own user.
 
+### `devbox broker setup`
+
+```
+Usage: sudo ./bin/devbox broker setup [--check]
+```
+
+Installs the GitHub App token broker: the App private keys stay on the workstation, encrypted, and the Devbox's
+credential helper asks it for repository-scoped tokens over `/run/devbox-broker/broker.sock`. Why, and what it does not
+change: [Secrets](secrets.md#-github-app-token-broker). Needs `sudo` (`--check` too), `.env`, and `docker setup` done
+first — the socket belongs to its `devbox` group and the registry it reads to its `dev` user. Idempotent; `--check`
+compares every installed file with what this checkout would write and changes nothing.
+
+| Step     | What it does                                                                                                                                                                                                                                                                                                                                                             |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Packages | Installs `libtss2-rc0t64` (without it `systemd-creds` sees the TPM2 only as `partial`), `socat` (the smoke test's client) and, if missing, `jq`, `openssl`, `curl`                                                                                                                                                                                                       |
+| Host key | `systemd-creds setup` when `/var/lib/systemd/credential.secret` is missing; prints `systemd-creds has-tpm2`. Never replaces an existing key, which would orphan every imported one                                                                                                                                                                                       |
+| Dirs     | `/etc/devbox-broker`, `/etc/devbox-broker/keys` and `/usr/local/libexec/devbox-broker`, all `root:root` 755 (each key file is 0600)                                                                                                                                                                                                                                      |
+| Apps     | Reads `identities.conf` and each identity's `app-id` **as `dev`** — root never follows a path inside the bind mount — and renders `/etc/devbox-broker/apps.conf`, one `<slug> <app-id> <api-url>` line per identity with an App. When that differs from the installed file it shows the file or a diff and asks before writing: the API URL is where that App's JWT goes |
+| Script   | Installs the checkout's `host/devbox-broker` as `/usr/local/libexec/devbox-broker/devbox-broker`, root-owned                                                                                                                                                                                                                                                             |
+| Units    | Writes `devbox-broker.socket` (`Accept=yes`, `root:devbox` 0660, at most 16 connections) and `devbox-broker@.service` (`DynamicUser`, strict sandboxing, 60 s, one `LoadCredentialEncrypted=` per key in `keys/`), enables the socket and restarts it when its unit changed                                                                                              |
+| `.env`   | Patches `DEVBOX_BROKER_SOCKET_DIR=/run/devbox-broker`                                                                                                                                                                                                                                                                                                                    |
+| Proof    | A `status` round trip as `dev` through `socat`, listing each identity and whether its key is loaded — in `--check` too, since it changes nothing                                                                                                                                                                                                                         |
+
+Then `broker key` per identity, and `./bin/devbox start` once so the container mounts the socket directory.
+
+### `devbox broker key`
+
+```
+Usage: sudo ./bin/devbox broker key <slug>
+```
+
+Imports one identity's App private key. Reads the PEM from stdin — on a terminal pasted with echo off, ending at the
+`-----END … PRIVATE KEY-----` line — checks it is an RSA key `openssl` reads, prints its `SHA256:` fingerprint (the form
+GitHub lists under the App's private keys), encrypts it with `systemd-creds encrypt --with-key=auto --name=<slug>.pem`
+into a staging file, decrypts that back to prove it, then moves it to `/etc/devbox-broker/keys/<slug>.cred` (root, 0600)
+— a failed run leaves the previous key working. It then rewrites `devbox-broker@.service` when the key is new and asks
+the broker whether it holds it. `<slug>` must already be in `apps.conf`.
+
+```bash
+ssh -t <workstation> 'cd ~/devbox && sudo ./bin/devbox broker key personal'   # sudo needs the terminal: paste the key
+sudo ./bin/devbox broker key personal < /run/user/1000/new.pem              # where sudo asks nothing; never /home/dev
+```
+
 ## 💻 Laptop commands
 
 Run these on the macOS laptop, from the repo checkout. `deploy` and every `sync` need `rsync` and `ssh` (`sync claude`
@@ -229,7 +275,7 @@ No default host ships in the repo — the workstation's SSH alias is per-laptop,
 `$DEVBOX_HOST`, or `DEVBOX_HOST=<alias>` in `.push.env` beside the repo (gitignored), in that order; none of the three
 set errors out naming all three ways to fix it.
 
-Sync: only the runtime files travel — an allowlist, not the working tree: `bin/`, `container/`, `home/`, `Dockerfile`,
+Sync: only the runtime files travel — an allowlist, not the working tree: `bin/`, `container/`, `home/`, `host/`, `Dockerfile`,
 `docker-compose.yml` and `.env.example` (`.DS_Store` excluded inside them). It is `rsync -az --delete
 --delete-excluded`, so anything else on the workstation — `docs/`, `.agents/`, `.claude/`, `.idea/`, `Makefile`,
 prettier and editor configs, `README.md`, leftovers of earlier deploys — is removed, except the host's own state, which
@@ -458,7 +504,8 @@ container has no docker and no keys). Naming a side the machine is not is refuse
 | 15  | `devbox-docker-firewall` service active, loading the ruleset this checkout writes, and `/etc/systemd/system/devbox-docker-firewall.service` matching the unit `docker setup` writes — inactive, published project ports reach the Tailnet and LAN; stale, the host still runs an older boundary until `sudo ./bin/devbox docker setup` (a `DEVBOX_TAILNET_ALLOW` peer that changed address included). Every `DEVBOX_TAILNET_ALLOW` entry must parse as `<peer>:<port>` and resolve through `tailscale ip -4`, `docker-compose.tailnet.yml` must match the allowlist, and each of its names must resolve to its address inside the container (else `./bin/devbox start`)                                                                                                      |
 | 16  | The project daemon's user manager reads root-owned `/etc/devbox-docker`: the `user@1001.service` drop-in matches this checkout and the running manager started after it (its `ExecMainStartTimestamp` against the drop-in's mtime) — otherwise the daemon's units and environment come from the bind mount, which the Devbox writes. That closes the bind-mount path only: a project container that bind-mounts `/run/user/1001` can still drive the manager over its private bus, and what bounds code it starts as `dev` is the firewall's rules on dev's uid and its subordinate uids ([Security](security.md))                                                                                                                                                           |
 | 17  | The host's sshd denies `dev`: `/etc/ssh/sshd_config.d/devbox-docker.conf` present and matching this checkout, then — only once that file matches, so a missing or stale one is one failure, not two — sshd's effective config (`sshd -T -C user=dev,host=localhost,addr=127.0.0.1`) checked unprivileged with a throwaway ed25519 host key — that account's `~/.ssh` is the bind mount, writable from inside the container                                                                                                                                                                                                                                                                                                                                                   |
-| 18  | `devbox` on the PATH with bash completion — the [`devbox install`](#-devbox-install) checks                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| 18  | The token broker: `devbox-broker.socket` active; the installed script and both units identical to what this checkout writes; `apps.conf` agreeing with the registry (read in the container) on every App id — a differing API URL is reported loudly, as the broker keeps sending that App's JWT to the pinned one; no `app.pem` left in any identity's `app` directory on the bind mount; a `status` round trip from inside the container, with a key loaded for every configured identity. What needs root (host key, TPM2, keys decrypting) is `sudo ./bin/devbox broker setup --check`'s                                                                                                                                                                                 |
+| 19  | `devbox` on the PATH with bash completion — the [`devbox install`](#-devbox-install) checks                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 
 ### What `doctor laptop` checks
 
@@ -595,7 +642,7 @@ No — they drive the local Docker daemon and refuse to run off the host. Use `s
 
 ### Is `--delete` dangerous?
 
-Only the allowlisted paths (`bin/`, `container/`, `home/`, `Dockerfile`, `docker-compose.yml`, `.env.example`) are
+Only the allowlisted paths (`bin/`, `container/`, `home/`, `host/`, `Dockerfile`, `docker-compose.yml`, `.env.example`) are
 synced, and `--delete-excluded` also removes everything else on the workstation's copy — `docs/`, `.agents/`, editor
 configs, files left by older deploys. That is intentional: the remote is a runtime mirror, not a checkout. Host state is
 protected and never touched: `.env`, `data/`, `docker-compose.override.yml`, `docker-compose.tailnet.yml` and `.git/`. Hand-added files in a synced
