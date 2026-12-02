@@ -2,7 +2,8 @@
 
 > Projects that bring their own containers work inside the Devbox by speaking to a **second, rootless Docker daemon
 > owned by a dedicated unprivileged host user** — never the host's root daemon, never a nested daemon. This page covers
-> the architecture, the host prep script, the publish boundary, path identity and how to reach a service.
+> the architecture, the host prep script, the publish boundary, path identity, how to reach a service, and how several
+> projects and worktrees share ports.
 
 **Related:** [Architecture](architecture.md) · [Installation](installation.md) · [Networking](networking.md) ·
 [Security Model](security.md) · [Secrets](secrets.md)
@@ -266,20 +267,40 @@ Three ways, in order of preference:
 | --- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 1   | From another container in the same stack        | Unchanged: compose networks and service DNS work as on a laptop; `postgres:5432` resolves                                                                                                                                                                                                                                 |
 | 2   | Via `host.docker.internal`, from a Devbox shell | Every port published _on the gateway_ (a `ports:` entry with no explicit host address) is reachable there: the name resolves to the Devbox bridge gateway, the boundary table's one admitted interface. An entry naming `127.0.0.1` isn't — see [A compose file that binds 127.0.0.1](#-a-compose-file-that-binds-127001) |
-| 3   | Via `localhost`, from a Devbox shell            | Run `devbox-ports`, forwarding `127.0.0.1:<port>` to `host.docker.internal:<port>` for every gateway-published port, one `socat` per port. A loopback-bound publish is skipped with a warning naming the container, since a forward there relays to nothing                                                               |
-
-```bash
-docker compose up -d
-devbox-ports            # sync (default); re-run only when new ports appear
-devbox-ports status
-devbox-ports stop
-```
+| 3   | Via `localhost`, from a Devbox shell            | Automatic: `devbox-ports` forwards `127.0.0.1:<port>` to `host.docker.internal:<port>` for every gateway-published port, one `socat` per port, and its watcher keeps that set current. A loopback-bound publish is skipped with a warning naming the container, since a forward there relays to nothing                   |
 
 That last one exists so a project whose `.env` says `postgres://localhost:5432` needs no devbox-specific edit. Each
-forward is a detached `socat` outliving its shell, every `docker compose restart`, and every rebuild — bound to the
-port, not the container, dying only with the Devbox itself. `container/entrypoint.sh` re-syncs on start, so
-`./bin/devbox rebuild` restores forwards before sshd accepts a connection. Run `devbox-ports` once per added service,
-not once per session.
+forward is a detached `socat` bound to the port, not the container: it outlives its shell and every
+`docker compose restart`, and stops only when nothing publishes its port any more, or with the Devbox itself.
+
+### The `devbox-ports` watcher
+
+`container/entrypoint.sh` starts `devbox-ports watch --detach` on every container start, so nobody runs `devbox-ports`
+by hand. The watcher follows the project daemon's container `start` and `die` events and re-syncs after each burst:
+
+- **Debounced:** a sync waits for 2 quiet seconds after the last event, never more than 10 in all, so a
+  `docker compose up` of ten services is one sync, not ten
+- **Adds and prunes:** it forwards every newly published port and stops the forward of a port nothing publishes any
+  more, so the hashed ports of removed worktrees ([below](#-several-projects-and-worktrees)) don't pile up. A forward
+  only ever relays to the same `host.docker.internal:<port>`, so another stack publishing that port later reuses it.
+  Pruning trusts only a complete listing: if `docker ps` or `docker inspect` fails mid-way, as during a daemon restart,
+  that sync adds forwards but stops none
+- **Reconnects:** the daemon may start after the Devbox or restart on its own; the watcher retries with a backoff of up
+  to a minute and syncs on every connect, which is also what restores the forwards a rebuild dropped. It re-syncs every
+  5 minutes when idle, re-creating a forward that died
+- **One per container:** a lock in the state directory (`/tmp/devbox-ports`) keeps a second watcher from starting, and
+  a sync lock keeps a manual `devbox-ports` and the watcher from both starting a `socat` for one port
+- **`[::1]` too:** where the container has `::1`, each forward also listens on `[::1]:<port>`, best-effort, since some
+  clients resolve `localhost` to `::1` first and never try `127.0.0.1`; where it has none, that listener is skipped
+
+```bash
+devbox-ports status         # live forwards, and whether the watcher runs
+devbox-ports                # sync once, now (the watcher makes this a nudge, never a need)
+devbox-ports stop           # stop the watcher and every forward
+devbox-ports watch --detach # start the watcher again; a no-op while one runs
+```
+
+Its log, changes only, is `/tmp/devbox-ports/watch.log`. `./bin/devbox doctor` warns when the watcher isn't running.
 
 From the laptop, tunnel as usual: `ssh -N -L 5432:localhost:5432 devbox &` reaches a mirrored port, and
 `ssh -N -L 5432:host.docker.internal:5432 devbox &` reaches one without the mirror.
@@ -302,13 +323,12 @@ Then set `DOCKER_BIND_IP=172.17.0.1` in that project's Devbox `.env` — the gat
 boundary table drops connections to a published port from every interface except `lo` and `docker0`, including ports
 published to `0.0.0.0` (see [Where a published port is bound](#-where-a-published-port-is-bound)).
 
-`<org>/<repo>` needs exactly this, plus one `devbox-ports` run:
+`<org>/<repo>` needs exactly this; the watcher mirrors its ports onto `localhost` a couple of seconds after they appear:
 
 ```bash
 cd ~/projects/work/<repo>
 echo 'DOCKER_BIND_IP=172.17.0.1' >>.env
 pnpm run docker:start
-devbox-ports
 pnpm dev                # apps on localhost:3000/4000-4002, natively in the box
 ```
 
@@ -324,6 +344,110 @@ change, since those processes run in the Devbox and its loopback is theirs. Rena
 `.env.local` holds vault-injected credentials and can't be generated in the Devbox, which ships no `op` by design (see
 [Secrets](secrets.md)). Generate it on the laptop with `pnpm run env:inject`, copy it in once — `.worktreeinclude`
 carries it into every `wt` worktree.
+
+## 🔀 Several projects and worktrees
+
+Agents work one per worktree, often in several projects at once, and every stack wants the same `localhost:5432`. The
+convention: **ports belong to the worktree, not the project**. The watcher mirrors whatever comes out of it, so nothing
+below needs a Devbox-specific step.
+
+### 1. Hashed, salted ports per worktree
+
+A worktrunk `pre-start` hook writes a per-worktree env file, and compose and the app both read it:
+
+```toml
+# .config/wt.toml
+[[pre-start]]
+ports = '''
+cat >.env.worktree <<EOF
+COMPOSE_PROJECT_NAME={{ repo }}-{{ branch | sanitize }}
+POSTGRES_PORT={{ (repo ~ '-db-' ~ branch) | hash_port }}
+APP_PORT={{ (repo ~ '-app-' ~ branch) | hash_port }}
+DATABASE_URL=postgres://postgres:postgres@localhost:{{ (repo ~ '-db-' ~ branch) | hash_port }}/app
+EOF
+'''
+
+[[pre-start]]
+port-check = '''
+for var in POSTGRES_PORT APP_PORT; do
+  port=$(sed -n "s/^$var=//p" .env.worktree)
+  if bash -c 'exec 3<>"/dev/tcp/127.0.0.1/$1"' _ "$port" 2>/dev/null; then
+    echo "$var=$port is already taken on localhost: another worktree's stack, or a hash collision." >&2
+    echo "Stop that stack or edit .env.worktree by hand; nothing picks another port for you." >&2
+    exit 1
+  fi
+done
+'''
+```
+
+```yaml
+# compose.yaml
+services:
+  postgres:
+    ports:
+      - '${DOCKER_BIND_IP:-127.0.0.1}:${POSTGRES_PORT:-5432}:5432'
+```
+
+```bash
+docker compose --env-file .env --env-file .env.worktree up -d   # an explicit --env-file replaces the implicit .env
+```
+
+- **Salted:** `hash_port` maps a string to 10000–19999. `branch | hash_port` alone gives every repository's `main` the
+  same port, and every service in a worktree the same one; `repo ~ '-db-' ~ branch` differs per repository, service and
+  branch
+- **Deterministic:** an agent recomputes a port with `wt step eval "{{ (repo ~ '-db-' ~ branch) | hash_port }}"`, or
+  reads `.env.worktree`, which wins when someone edited it by hand
+- **`COMPOSE_PROJECT_NAME`** keeps containers, networks and volumes apart per worktree. Compose accepts only lowercase
+  letters, digits, `-` and `_`: with uppercase or dots in branch names, append `| lower | replace('.', '-')`
+- **Collisions fail loudly:** the check probes `localhost`, where the Devbox shows every published port (through the
+  watcher) and every native listener, as Docker Desktop does on a laptop. It never re-picks a port. Hooks run under `sh`
+  (`dash` in the Devbox), hence `bash -c` for `/dev/tcp`
+- **Once per worktree:** `pre-start` runs when the worktree is created and aborts the creation when it fails. For an
+  existing worktree, or after changing the hook, run `wt hook pre-start ports port-check`. Gitignore `.env.worktree`
+
+### 2. Tests publish no fixed port
+
+```yaml
+services:
+  postgres:
+    ports: ['5432'] # the daemon picks a free host port
+```
+
+```bash
+docker compose port postgres 5432   # 172.17.0.1:32791 - connect to this address
+```
+
+Two test runs never collide. Connect to the address `docker compose port` prints, the gateway in the Devbox, reachable
+at once; the watcher mirrors the port onto `localhost` too, but a couple of seconds later, so a test must not wait for
+it. Testcontainers maps random ports the same way.
+
+### 3. Service-to-service stays on the compose network
+
+`app` reaches `postgres:5432` over the project's own network, whatever port is published. Only what a person or a
+native Devbox process must reach gets a published, hashed port.
+
+### 4. A lease for ports that can't move
+
+A project with `localhost:5432` baked in too widely to parameterise runs one stack at a time. Its `pre-start` refuses
+while the canonical ports are taken:
+
+```toml
+# .config/wt.toml
+[pre-start]
+lease = '''
+for port in 5432 3000; do
+  if bash -c 'exec 3<>"/dev/tcp/127.0.0.1/$1"' _ "$port" 2>/dev/null; then
+    echo "localhost:$port is taken: this project runs one stack at a time." >&2
+    echo "Stop the stack holding it (docker ps names it), then re-run: wt hook pre-start lease" >&2
+    exit 1
+  fi
+done
+'''
+```
+
+That refuses creating the worktree at all while another stack runs. To create worktrees freely and check only when a
+stack starts, run the same hook in front of the project's start script (`wt hook pre-start lease && docker compose
+up -d`).
 
 ## 🏗️ Building images
 
@@ -440,7 +564,30 @@ closes the files, not the manager's bus — see [The user manager is not fenced 
 Run `devbox-ports`: it names the case. A `[WARN]` means the compose file binds the _host's_ loopback, unreachable
 here — parameterise the address and set `DOCKER_BIND_IP` (see
 [A compose file that binds 127.0.0.1](#-a-compose-file-that-binds-127001)). An `[OK]` means the port's on the gateway
-and mirrored, so `localhost:<port>` works; `docker port <container>` shows the same directly.
+and mirrored, so `localhost:<port>` works; `docker port <container>` shows the same directly. If ports keep going
+missing, `devbox-ports status` says whether the watcher runs, and `/tmp/devbox-ports/watch.log` what it did.
+
+### Do I still run `devbox-ports` after `docker compose up`?
+
+No. The watcher mirrors new ports a couple of seconds after the containers start, and restores every forward after a
+rebuild. A manual `devbox-ports` only forces a sync now.
+
+### Why did a `localhost` forward disappear?
+
+Nothing published its port any more — the stack stopped, or the worktree that hashed it was removed — so the watcher
+pruned it. It comes back with the next stack publishing that port. `devbox-ports stop` also removes them all, and stops
+the watcher until `devbox-ports watch --detach`.
+
+### Two worktrees hashed to the same port: now what?
+
+The `port-check` hook refuses to create the second worktree ([above](#1-hashed-salted-ports-per-worktree)). Stop the
+other stack, or set a different port in the new worktree's `.env.worktree` by hand; nothing picks one silently, since a
+port an agent can't predict is worse than a loud failure.
+
+### Why does `curl localhost:<port>` work but Node gets `ECONNREFUSED ::1`?
+
+Node, and some other clients, resolve `localhost` to `::1` first. The watcher also listens on `[::1]:<port>` where the
+container has `::1` (`devbox-ports status` prints `also [::1]`); where it has none, use `127.0.0.1:<port>` in the URL.
 
 ### Why is a bind mount empty inside a project container?
 
