@@ -93,8 +93,10 @@ docs.
   Holds no identity: who this box is, per account and per directory tree, lives in
   `~/.config/devbox/identities.conf` instead (see the `home/` bullet below) - an enumeration of
   per-account variables is what that file replaced
-- `Dockerfile` - pinned toolchain; `NVM_DIR=/opt/nvm`, `COREPACK_HOME=/opt/corepack`, `RUSTUP_HOME=/opt/rustup`,
-  `CARGO_HOME=/opt/cargo` and the `/opt/ruby` prefix exist because `/home/dev` is bind-mounted and would shadow a
+- `Dockerfile` - pinned toolchain plus `bash-completion`, with one late `RUN` that has the pinned binaries write their
+  own completions into `/usr/local/share/bash-completion/completions` (no download; `omp`/`codex` get a stub running
+  their generator on the first TAB, since they self-update); `NVM_DIR=/opt/nvm`, `COREPACK_HOME=/opt/corepack`,
+  `RUSTUP_HOME=/opt/rustup`, `CARGO_HOME=/opt/cargo` and the `/opt/ruby` prefix exist because `/home/dev` is bind-mounted and would shadow a
   home-directory install (the rustup proxies in `/usr/local/bin` are wrappers that default those two variables);
   `herdr` must land in `/usr/local/bin` because non-interactive SSH sessions get the default PATH;
   `/etc/devbox-env` is the root-owned marker behind `DEVBOX_ENV=devbox` (a file in the image, not `ENV`,

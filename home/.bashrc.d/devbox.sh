@@ -68,6 +68,10 @@ export DOCKER_HOST=unix:///run/devbox/docker.sock
 if [[ $- == *i* ]]; then
   # shellcheck source=/dev/null # installed by nvm, not repo content
   [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"
+  # nvm is a shell function, so bash-completion's per-command lazy loader never
+  # finds it; every other tool's completion lives in the image (Dockerfile).
+  # shellcheck source=/dev/null # installed by nvm, not repo content
+  [ -s "$NVM_DIR/bash_completion" ] && . "$NVM_DIR/bash_completion"
   eval "$(starship init bash)"
   alias lg='lazygit'
 fi
