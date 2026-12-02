@@ -400,10 +400,12 @@ docker compose --env-file .env --env-file .env.worktree up -d   # an explicit --
 - **`COMPOSE_PROJECT_NAME`** keeps containers, networks and volumes apart per worktree. Compose accepts only lowercase
   letters, digits, `-` and `_`: with uppercase or dots in branch names, append `| lower | replace('.', '-')`
 - **Collisions fail loudly:** the check probes `localhost`, where the Devbox shows every published port (through the
-  watcher) and every native listener, as Docker Desktop does on a laptop. It never re-picks a port. Hooks run under `sh`
-  (`dash` in the Devbox), hence `bash -c` for `/dev/tcp`
+  watcher) and every native listener, as Docker Desktop does on a laptop. It never re-picks a port. It sees only what
+  listens when it runs; a stack started later on the same port fails just as loudly, at `docker compose up` ("port is
+  already allocated"). Hooks run under `sh` (`dash` in the Devbox), hence `bash -c` for `/dev/tcp`
 - **Once per worktree:** `pre-start` runs when the worktree is created and aborts the creation when it fails. For an
-  existing worktree, or after changing the hook, run `wt hook pre-start ports port-check`. Gitignore `.env.worktree`
+  existing worktree, or after changing the hook, run `wt hook pre-start ports port-check` with that worktree's stack
+  stopped, since the probe can't tell its own ports from another's. Gitignore `.env.worktree`
 
 ### 2. Tests publish no fixed port
 
@@ -435,6 +437,8 @@ while the canonical ports are taken:
 # .config/wt.toml
 [pre-start]
 lease = '''
+# This worktree's own stack already holds the lease.
+[ -z "$(docker compose ps -q 2>/dev/null)" ] || exit 0
 for port in 5432 3000; do
   if bash -c 'exec 3<>"/dev/tcp/127.0.0.1/$1"' _ "$port" 2>/dev/null; then
     echo "localhost:$port is taken: this project runs one stack at a time." >&2
