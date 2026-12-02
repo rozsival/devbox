@@ -323,12 +323,26 @@ if ${identities_ok}; then
   chmod 644 "${SSH_DIR}/allowed_signers"
 
   # -- 9. GitHub App credentials ----------------------------------------------
-  # Secrets: bootstrap creates each `app` directory and never fetches the
-  # contents. The credential helper (§13) mints a repository-scoped installation
-  # token from them for every git operation on a repository the App is installed
-  # on, and falls back to that identity's PAT everywhere else - read-only by
-  # policy, so the App is the only way an agent writes, and an identity without
-  # one is a manual step rather than a reason to grant the PAT write access.
+  # The App private keys are not here: the token broker on the workstation holds
+  # them (host/devbox-broker, `sudo ./bin/devbox broker setup` and `broker key`),
+  # out of reach of everything in this container. The credential helper (§13)
+  # asks it for a repository-scoped installation token on every git operation
+  # on a repository an App is installed on, and falls back to that identity's
+  # PAT everywhere else - read-only by policy, so the App is the only way an
+  # agent writes, and an identity without one is a manual step rather than a
+  # reason to grant the PAT write access. Each `app` directory keeps only the
+  # App's `app-id`, from which `broker setup` proposes the broker's apps.conf.
+  #
+  # The broker's `status` answer (no secrets) says which identities it holds a
+  # key for. Asked through the template copy of the helper, since §13 installs
+  # it later; an unreachable broker is a checklist entry, never fatal.
+  broker_status=''
+  broker_error_file="$(mktemp)"
+  if ! broker_status="$(timeout 15 bash "${TEMPLATE_DIR}/.local/libexec/devbox-agent/devbox-git-credential" status 2>"${broker_error_file}")"; then
+    broker_status=''
+    register_action "The GitHub App token broker did not answer ($(head -c 300 "${broker_error_file}" | tr '\n' ' ')) - on the workstation: sudo ./bin/devbox broker setup, then ./bin/devbox start; until then agents can read but not push"
+  fi
+  rm -f "${broker_error_file}"
   for slug in ${slugs}; do
     creds_dir="$(di_get "${slug}" app)"
     if [[ -z ${creds_dir} ]]; then
@@ -337,9 +351,24 @@ if ${identities_ok}; then
     fi
     mkdir -p "${creds_dir}"
     chmod 700 "${creds_dir}"
-    if [[ ! -f "${creds_dir}/app.pem" ]]; then
-      register_action "Place the [${slug}] App credentials: printf '%s' '<app-id>' > ${creds_dir}/app-id, copy the private key to ${creds_dir}/app.pem from the laptop, then chmod 600 ${creds_dir}/app.pem - until then agents can only read those repositories"
+    if [[ ! -s "${creds_dir}/app-id" ]]; then
+      register_action "Record the [${slug}] App's id: printf '%s' '<app-id>' > ${creds_dir}/app-id - 'sudo ./bin/devbox broker setup' on the workstation reads it from there"
     fi
+    # A key left from before the broker is still readable by every agent here,
+    # and the bind mount is backed up: retired by rotation, never by moving it.
+    if [[ -e "${creds_dir}/app.pem" || -L "${creds_dir}/app.pem" ]]; then
+      register_action "Retire ${creds_dir}/app.pem - every agent here can read it: generate a new private key for the [${slug}] App on GitHub, import it on the workstation (sudo ./bin/devbox broker key ${slug}), verify, then delete the old key on GitHub and rm ${creds_dir}/app.pem (docs/secrets.md, \"Rotating an App key\")"
+    fi
+    [[ -n ${broker_status} ]] || continue
+    case "$(jq -r --arg s "${slug}" '[.apps[]? | select(.slug == $s) | .key] | if length == 0 then "absent" else (first | tostring) end' <<<"${broker_status}" 2>/dev/null)" in
+    true) ;;
+    false)
+      register_action "Import the [${slug}] App's private key into the broker: ssh -t <workstation> 'cd ~/devbox && sudo ./bin/devbox broker key ${slug}' and paste the PEM - until then its agents can only read"
+      ;;
+    *)
+      register_action "The token broker does not know [${slug}] - on the workstation: sudo ./bin/devbox broker setup (it reads ${creds_dir}/app-id), then sudo ./bin/devbox broker key ${slug}"
+      ;;
+    esac
   done
 fi
 
