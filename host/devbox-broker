@@ -1,0 +1,291 @@
+#!/usr/bin/env bash
+# Installed by `sudo ./bin/devbox broker setup` as
+# /usr/local/libexec/devbox-broker/devbox-broker, root-owned - edit
+# host/devbox-broker in the repo, never the installed copy.
+#
+# The GitHub App token broker. It runs on the workstation, outside the devbox
+# container, so the App private keys never sit on the bind mount the agents can
+# read. devbox-broker.socket accepts each connection on
+# /run/devbox-broker/broker.sock (root:devbox 0660, so uid/gid 1001 - the
+# devbox - and root can connect) and starts one devbox-broker@.service
+# instance for it (Accept=yes): this script, stdin and stdout on the
+# connection, stderr in the journal, the keys decrypted by systemd into
+# $CREDENTIALS_DIRECTORY/<slug>.pem from /etc/devbox-broker/keys/<slug>.cred.
+#
+# One JSON line in, one JSON line out:
+#
+#   {"v":1,"op":"token","candidates":["work","personal"],"owner":"o","repo":"r"}
+#     -> {"ok":true,"slug":"work","token":"ghs_...","expires_at":<epoch>}
+#     -> {"ok":true,"none":true}       no candidate's App is installed there
+#     -> {"ok":false,"error":"..."}    anything else; the client fails closed
+#   {"v":1,"op":"explain",...same fields}
+#     -> {"ok":true,"slug":"work","installation":<id>}, none, or an error
+#   {"v":1,"op":"status"}
+#     -> {"ok":true,"apps":[{"slug":"work","app_id":"123","api":"https://...","key":true}]}
+#
+# What it decides itself, from root-owned /etc/devbox-broker/apps.conf only:
+# which slugs exist, their App ids and - above all - the API URL an App JWT is
+# sent to. The request only picks among configured slugs; a slug apps.conf does
+# not name is ignored. identities.conf is on the agent-writable bind mount, its
+# `api` included, so a broker reading it, or taking a URL from the request,
+# could be made to hand a JWT to any host.
+#
+# What it does not change: who may ask. Anything running as uid or gid 1001 can
+# request a token for any repository an App is installed on, as before. The
+# broker keeps the key out of reach, makes minting something the host can stop,
+# and logs every request where the devbox cannot edit it.
+#
+# Same signing as the laptop's devbox-git-credential: RS256 through openssl,
+# the bearer handed to curl on stdin, never argv. Tokens are always restricted
+# to the one repository asked about. Nothing secret is ever logged.
+set -euo pipefail
+export LC_ALL=C
+umask 077
+
+readonly CONF='/etc/devbox-broker/apps.conf'
+# A real request is ~100 bytes; anything near this is not one.
+readonly MAX_REQUEST=4096
+readonly READ_TIMEOUT=10
+# Per API call, and the whole request's budget: two calls per candidate. Kept
+# under the unit's RuntimeMaxSec so a slow GitHub still gets an error reply.
+readonly CURL_TIMEOUT=10
+readonly BUDGET=40
+readonly MAX_CANDIDATES=8
+
+# The connection instance (%i) - on AF_UNIX systemd may put the peer's pid and
+# uid in it, which nothing here depends on - and the socket cookie systemd
+# exports. Both only for the log.
+conn="${1:-}"
+started="$(date +%s)"
+op='' owner='' repo='' slug='' candidates_logged='' replied=false
+
+# Only characters that cannot forge a second log line or field; the error text,
+# last on the line and quoted, keeps its spaces.
+clean() {
+  printf '%s' "$1" | tr -c 'A-Za-z0-9._,/@:+=-' '?'
+}
+
+# One line per request: `outcome` is token, none, installation, ok or error.
+log_request() {
+  local error=''
+  [[ -z ${2:-} ]] || error=" error=\"$(printf '%s' "$2" | tr -c 'A-Za-z0-9._,/@:+=() '"'"'-' '?')\""
+  printf 'op=%s repo=%s candidates=%s slug=%s outcome=%s conn=%s cookie=%s%s\n' \
+    "$(clean "${op:--}")" "$(clean "${owner:+${owner}/${repo}}")" "$(clean "${candidates_logged:--}")" \
+    "$(clean "${slug:--}")" "$1" "$(clean "${conn:--}")" "$(clean "${SO_COOKIE:--}")" "${error}" >&2
+}
+
+# Every path ends in exactly one reply and one log line.
+reply() {
+  local outcome="$1" json="$2"
+  [[ -n ${json} ]] || fail 'internal broker error - could not build the reply'
+  replied=true
+  log_request "${outcome}"
+  printf '%s\n' "${json}"
+  exit 0
+}
+
+fail() {
+  local message="$1"
+  replied=true
+  log_request error "${message}"
+  jq -cn --arg error "${message}" '{ok: false, error: $error}'
+  exit 0
+}
+
+# A crash (set -e) still answers, so the client reports the broker rather than
+# an empty reply. Private /tmp (PrivateTmp=yes), gone with the instance.
+tmp="$(mktemp)"
+trap '[[ ${replied} == true ]] || { log_request error internal; printf "%s\n" "{\"ok\":false,\"error\":\"internal broker error - see journalctl -u devbox-broker@*\"}"; }; rm -f "${tmp}"' EXIT
+
+b64url() {
+  openssl base64 -A | tr '+/' '-_' | tr -d '='
+}
+
+# -- apps.conf ----------------------------------------------------------------
+# `<slug> <app-id> <api-url>` per line, `#` comments. Strict: a line that does
+# not parse fails every request, rather than being skipped into a different
+# answer.
+declare -a app_slugs=()
+declare -A app_id=() app_api=()
+load_apps() {
+  local line_no=0 s id api extra
+  [[ -r ${CONF} ]] || fail "the broker is not configured (${CONF} missing) - on the workstation: sudo ./bin/devbox broker setup"
+  while IFS= read -r line || [[ -n ${line} ]]; do
+    line_no=$((line_no + 1))
+    [[ ${line} =~ ^[[:space:]]*(#|$) ]] && continue
+    read -r s id api extra <<<"${line}"
+    [[ ${s} =~ ^[a-z][a-z0-9_]{0,63}$ && ${id} =~ ^[0-9]{1,12}$ && -z ${extra} &&
+      ${api} =~ ^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~-]+)*$ ]] ||
+      fail "${CONF} line ${line_no} is not '<slug> <app-id> <https-api-url>'"
+    [[ -z ${app_id[${s}]:-} ]] || fail "${CONF} names ${s} twice"
+    app_slugs+=("${s}")
+    app_id[${s}]="${id}"
+    app_api[${s}]="${api}"
+  done <"${CONF}"
+}
+
+key_file() {
+  printf '%s/%s.pem' "${CREDENTIALS_DIRECTORY:-/nonexistent}" "$1"
+}
+
+# -- GitHub -------------------------------------------------------------------
+# Sets `http_code` and `body`. Never -f: a 404 is an answer. HTTPS only, no
+# redirects, and the bearer on stdin: an App JWT mints installation tokens for
+# as long as it lives.
+api() {
+  local method="$1" url="$2" auth="$3" data="${4:-}" remaining
+  remaining=$((BUDGET - ($(date +%s) - started)))
+  ((remaining > 2)) || fail "out of time asking GitHub - try again"
+  ((remaining < CURL_TIMEOUT)) || remaining="${CURL_TIMEOUT}"
+  local -a args=(-sS --proto '=https' --max-time "${remaining}" -X "${method}" -o "${tmp}" -w '%{http_code}'
+    -H @-
+    -H 'Accept: application/vnd.github+json'
+    -H 'X-GitHub-Api-Version: 2022-11-28')
+  [[ -n ${data} ]] && args+=(-H 'Content-Type: application/json' -d "${data}")
+  http_code="$(printf 'Authorization: Bearer %s\n' "${auth}" | curl "${args[@]}" "${url}" 2>/dev/null)" ||
+    fail "cannot reach ${url%%/repos/*}"
+  body="$(cat "${tmp}")"
+}
+
+github_message() {
+  jq -r '.message // empty' <<<"${body}" 2>/dev/null | head -c 200 || true
+}
+
+# Runs in $(...), so it returns non-zero instead of calling fail: a reply
+# written there would land in the caller's variable, not on the socket.
+app_jwt() {
+  local s="$1" now header payload signature
+  now="$(date +%s)"
+  header="$(printf '%s' '{"alg":"RS256","typ":"JWT"}' | b64url)"
+  # iat backdated for clock skew; exp well inside GitHub's ten-minute ceiling.
+  payload="$(printf '{"iat":%d,"exp":%d,"iss":"%s"}' "$((now - 60))" "$((now + 300))" "${app_id[${s}]}" | b64url)"
+  signature="$(printf '%s.%s' "${header}" "${payload}" | openssl dgst -sha256 -sign "$(key_file "${s}")" -binary | b64url)" ||
+    return 1
+  [[ -n ${signature} ]] || return 1
+  printf '%s.%s.%s' "${header}" "${payload}" "${signature}"
+}
+
+# -- Request ------------------------------------------------------------------
+line=''
+status=0
+IFS= read -r -t "${READ_TIMEOUT}" -n "$((MAX_REQUEST + 1))" line || status=$?
+((status <= 128)) || fail 'request timed out'
+((${#line} <= MAX_REQUEST)) || fail 'request too large'
+[[ -n ${line} ]] || fail 'empty request'
+
+# One jq pass: an object, protocol version 1, string fields free of control
+# characters (a newline would split the fields below), candidates a list of
+# strings. Each field on its own line; candidates space-joined.
+fields="$(jq -r '
+  def field: if . == null then ""
+    elif type == "string" and ((explode | any(. < 32 or . == 127)) | not) then .
+    else error("bad field") end;
+  if type != "object" or .v != 1 then error("bad request") else . end
+  | (.op | field), (.owner | field), (.repo | field),
+    ((.candidates // []) | if type == "array" then map(field) | join(" ") else error("bad candidates") end)
+' <<<"${line}" 2>/dev/null)" || fail 'malformed request - one JSON object per line, "v":1'
+# $(...) dropped the trailing empty fields, so a read may meet the end.
+op='' owner='' repo='' requested=''
+{
+  IFS= read -r op || true
+  IFS= read -r owner || true
+  IFS= read -r repo || true
+  IFS= read -r requested || true
+} <<<"${fields}"
+
+case "${op}" in
+token | explain | status) ;;
+*)
+  bad_op="${op}"
+  op=''
+  fail "unknown op '$(clean "${bad_op}")'"
+  ;;
+esac
+
+load_apps
+
+if [[ ${op} == status ]]; then
+  positional=()
+  for s in ${app_slugs[@]+"${app_slugs[@]}"}; do
+    key=false
+    [[ -r "$(key_file "${s}")" ]] && key=true
+    positional+=("${s}" "${app_id[${s}]}" "${app_api[${s}]}" "${key}")
+  done
+  reply ok "$(jq -cn '$ARGS.positional as $p
+    | {ok: true, apps: [range(0; $p | length; 4) as $i
+      | {slug: $p[$i], app_id: $p[$i + 1], api: $p[$i + 2], key: ($p[$i + 3] == "true")}]}' \
+    --args ${positional[@]+"${positional[@]}"})"
+fi
+
+# GitHub's rules: an owner is letters, digits and hyphens, not starting with a
+# hyphen (Enterprise Managed Users add `_<shortcode>`); a repository name is
+# letters, digits, `.`, `_` and `-`, never `.` or `..`. Both end up in a URL.
+if ! [[ ${owner} =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$ ]]; then
+  owner=''
+  fail 'invalid owner'
+fi
+if ! [[ ${repo} =~ ^[A-Za-z0-9._-]{1,100}$ && ${repo} != . && ${repo} != .. ]]; then
+  repo=''
+  fail 'invalid repository name'
+fi
+
+# Candidates the client asked for, in its order, that apps.conf knows and that
+# have a key; duplicates and unknown slugs dropped. A configured slug without a
+# key is skipped, as the laptop skips an identity without app.pem - bootstrap
+# and doctor report it.
+candidates=()
+for s in ${requested}; do
+  [[ ${s} =~ ^[a-z][a-z0-9_]{0,63}$ && -n ${app_id[${s}]:-} ]] || continue
+  [[ " ${candidates[*]-} " != *" ${s} "* ]] || continue
+  [[ -r "$(key_file "${s}")" ]] || continue
+  candidates+=("${s}")
+  ((${#candidates[@]} < MAX_CANDIDATES)) || break
+done
+candidates_logged="$(
+  IFS=,
+  printf '%s' "${candidates[*]-}"
+)"
+
+installation=''
+jwt=''
+for s in ${candidates[@]+"${candidates[@]}"}; do
+  jwt="$(app_jwt "${s}" 2>/dev/null)" || {
+    slug="${s}"
+    fail "cannot sign with the ${s} key - re-import it: sudo ./bin/devbox broker key ${s}"
+  }
+  api GET "${app_api[${s}]}/repos/${owner}/${repo}/installation" "${jwt}"
+  case "${http_code}" in
+  200)
+    installation="$(jq -r '.id // empty' <<<"${body}" 2>/dev/null)" || installation=''
+    [[ ${installation} =~ ^[0-9]+$ ]] || {
+      slug="${s}"
+      fail "GitHub App installation lookup for ${owner}/${repo} as ${s} returned no installation id"
+    }
+    slug="${s}"
+    break
+    ;;
+  404) ;;
+  *)
+    slug="${s}"
+    fail "GitHub App installation lookup for ${owner}/${repo} as ${s} failed with HTTP ${http_code}: $(github_message)"
+    ;;
+  esac
+done
+
+[[ -n ${slug} ]] || reply none '{"ok":true,"none":true}'
+
+if [[ ${op} == explain ]]; then
+  reply "installation:${installation}" "$(jq -cn --arg slug "${slug}" --argjson id "${installation}" \
+    '{ok: true, slug: $slug, installation: $id}')"
+fi
+
+api POST "${app_api[${slug}]}/app/installations/${installation}/access_tokens" "${jwt}" \
+  "$(jq -cn --arg repo "${repo}" '{repositories: [$repo]}')"
+[[ ${http_code} == 201 ]] ||
+  fail "minting an installation token for ${repo} as ${slug} failed with HTTP ${http_code}: $(github_message)"
+token="$(jq -r '.token // empty' <<<"${body}" 2>/dev/null)" || token=''
+[[ ${token} =~ ^[A-Za-z0-9_]+$ ]] || fail "minting an installation token for ${repo} as ${slug} returned no token"
+expires="$(jq -r '.expires_at // empty | fromdateiso8601? // empty' <<<"${body}" 2>/dev/null)" || expires=''
+[[ ${expires} =~ ^[0-9]+$ ]] || expires=$(($(date +%s) + 3600))
+reply token "$(jq -cn --arg slug "${slug}" --arg token "${token}" --argjson expires "${expires}" \
+  '{ok: true, slug: $slug, token: $token, expires_at: $expires}')"
