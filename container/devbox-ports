@@ -247,18 +247,25 @@ sync_locked() {
   return "${status}"
 }
 
-require_socat() {
-  command -v socat >/dev/null 2>&1 || log_error 'socat is missing from this image.'
+# A missing flock would read as a held lock - "already running" - so all three
+# are checked up front.
+require_tools() {
+  local tool
+  for tool in socat flock setsid; do
+    command -v "${tool}" >/dev/null 2>&1 || log_error "${tool} is missing from this image."
+  done
 }
 
-# Prints the watcher's pid when one is running.
+# Prints the watcher's pid when one is running. The match is anchored, since
+# `/tmp` survives a container restart and a stale pid may come back as the
+# `watch --detach` asking this very question.
 watcher_pid() {
   local pid='' args
   [[ -f "${WATCH_PID}" ]] || return 1
   read -r pid <"${WATCH_PID}" || true
   [[ "${pid}" =~ ^[0-9]+$ ]] || return 1
   args="$(ps -ww -o args= -p "${pid}" 2>/dev/null)" || return 1
-  [[ "${args}" == *devbox-ports*watch* ]] || return 1
+  [[ "${args}" == *'devbox-ports watch' ]] || return 1
   echo "${pid}"
 }
 
@@ -285,11 +292,12 @@ watch_exit() {
 # connect sync, so a container that starts between the two is still seen.
 # After an event the sync waits for DEBOUNCE quiet seconds - a `compose up` of
 # ten services is one sync, not ten - but never longer than MAX_DELAY, so a
-# stream that never goes quiet cannot starve it.
+# stream that never goes quiet cannot starve it. Its stderr - a refused flag,
+# a lost connection - goes to the watcher's log.
 follow_events() {
   local fd status pending=0 first=0 timeout
   exec {fd}< <(exec docker events --filter type=container --filter event=start --filter event=die \
-    --format '{{ .Action }} {{ .Actor.Attributes.name }}' 2>/dev/null 8>&- 9>&-)
+    --format '{{ .Action }} {{ .Actor.Attributes.name }}' 8>&- 9>&-)
   EVENTS_PID="$!"
   sync_locked || true
   while :; do
@@ -325,7 +333,7 @@ follow_events() {
 }
 
 cmd_watch() {
-  require_socat
+  require_tools
   mkdir -p "${STATE_DIR}"
 
   if [[ "${1:-}" == '--detach' ]]; then
@@ -401,7 +409,7 @@ cmd_watch() {
 }
 
 cmd_sync() {
-  require_socat
+  require_tools
   sync_locked || exit 1
   cmd_status
 }
