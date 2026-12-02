@@ -8,131 +8,466 @@
 # project's .env says. This forwards 127.0.0.1:<port> to that address for every
 # published port, which is exactly the Docker Desktop illusion.
 #
+# `watch` keeps that mirror current on its own: the entrypoint starts it, it
+# follows the daemon's container events and re-syncs after each burst, adding
+# forwards for new ports and stopping the ones whose port is no longer
+# published. Every worktree publishes its own hashed ports (docs/docker.md), so
+# a mirror that waited for a manual re-run would always be one stack behind.
+#
 # /usr/local/bin/devbox-ports is a symlink to this file under the read-only
 # ./container bind mount, so a host edit takes effect without an image rebuild.
 set -euo pipefail
 
 readonly STATE_DIR="${XDG_RUNTIME_DIR:-/tmp}/devbox-ports"
 readonly GATEWAY_HOST='host.docker.internal'
+# Not a forward: every *.pid loop below skips a name that is not a port number.
+readonly WATCH_PID="${STATE_DIR}/watch.pid"
+readonly WATCH_LOG="${STATE_DIR}/watch.log"
+# Overridable for tests and for a box with unusual needs, not tuning knobs.
+readonly DEBOUNCE="${DEVBOX_PORTS_DEBOUNCE:-2}"        # quiet seconds after an event before a sync
+readonly MAX_DELAY="${DEVBOX_PORTS_MAX_DELAY:-10}"     # a steady event stream still syncs this often
+readonly RESYNC="${DEVBOX_PORTS_RESYNC:-300}"          # idle re-sync: re-creates a forward that died
+readonly BACKOFF_MAX="${DEVBOX_PORTS_BACKOFF_MAX:-60}" # reconnect backoff ceiling, seconds
+readonly IPV6="${DEVBOX_PORTS_IPV6:-auto}"             # auto: also listen on [::1] when it exists; 0: never
 
-log_info() { echo -e "\033[0;34m[INFO]\033[0m  $*"; }
-log_success() { echo -e "\033[0;32m[OK]\033[0m    $*"; }
-log_warn() { echo -e "\033[1;33m[WARN]\033[0m  $*" >&2; }
+# The watcher logs to a file, so its lines carry a timestamp and no colour.
+WATCHING=0
+# Loopback-bound publishes and taken ports already reported by this watcher, so
+# a re-sync does not repeat the same warning every few minutes.
+declare -A WARNED=()
+EVENTS_PID=''
+
+log_line() {
+  local color="$1" label="$2"
+  shift 2
+  if ((WATCHING)); then
+    printf '%s %s %s\n' "$(date '+%F %T')" "${label}" "$*"
+  else
+    echo -e "\033[${color}m${label}\033[0m $*"
+  fi
+}
+log_info() { log_line '0;34' '[INFO] ' "$*"; }
+log_success() { log_line '0;32' '[OK]   ' "$*"; }
+log_warn() { log_line '1;33' '[WARN] ' "$*" >&2; }
+log_fail() { log_line '0;31' '[ERROR]' "$*" >&2; }
 log_error() {
-  echo -e "\033[0;31m[ERROR]\033[0m $*" >&2
+  log_fail "$*"
   exit 1
 }
 
 usage() {
-  cat <<'USAGE'
-Usage: devbox-ports [sync|stop|status]
+  cat <<USAGE
+Usage: devbox-ports [sync|watch [--detach]|stop|status]
 
   sync    (default) forward 127.0.0.1:<port> to every port the project daemon
-          publishes; safe to re-run after `docker compose up`
-  stop    tear down every forward this command started
-  status  list the live forwards
+          publishes and stop the forwards whose port is gone; the watcher does
+          this on its own, so a manual run is only ever a nudge
+  watch   follow the daemon's container events and sync after each burst,
+          reconnecting with backoff; one watcher per container. --detach starts
+          it in the background, logging to ${WATCH_LOG}
+          (the entrypoint does this on every container start)
+  stop    stop the watcher and tear down every forward this command started;
+          'devbox-ports watch --detach' brings both back
+  status  list the live forwards and say whether the watcher is running
 USAGE
 }
 
-# A forward is alive when its recorded pid is still a running socat.
+# True when <pid> is alive and still the socat this script started for <port>.
+# A recycled pid is somebody else's process: never counted, never killed.
+forward_pid_ok() {
+  local pid="$1" port="$2" args
+  [[ "${pid}" =~ ^[0-9]+$ ]] || return 1
+  args="$(ps -ww -o args= -p "${pid}" 2>/dev/null)" || return 1
+  [[ "${args}" == *socat*"-LISTEN:${port},"* ]]
+}
+
+# A forward is alive when its recorded IPv4 listener - the pid file's first
+# line; a second line is the best-effort [::1] one - is still its socat.
 forward_alive() {
-  local port="$1" pid
+  local port="$1" pid=''
   [[ -f "${STATE_DIR}/${port}.pid" ]] || return 1
-  pid="$(cat "${STATE_DIR}/${port}.pid")"
-  [[ -n "${pid}" ]] && kill -0 "${pid}" 2>/dev/null
+  read -r pid <"${STATE_DIR}/${port}.pid" || true
+  forward_pid_ok "${pid}" "${port}"
+}
+
+# Stops both listeners of a forward and forgets it. Returns 0 when it killed one.
+kill_forward() {
+  local port="$1" pid killed=1
+  [[ -f "${STATE_DIR}/${port}.pid" ]] || return 1
+  while read -r pid; do
+    if forward_pid_ok "${pid}" "${port}" && kill "${pid}" 2>/dev/null; then
+      killed=0
+    fi
+  done <"${STATE_DIR}/${port}.pid"
+  rm -f "${STATE_DIR}/${port}.pid"
+  return "${killed}"
+}
+
+# Some clients resolve `localhost` to ::1 first and never try 127.0.0.1, so a
+# second listener goes there - but only where the container has ::1 at all.
+ipv6_loopback() {
+  [[ "${IPV6}" != '0' ]] || return 1
+  grep -qi '^00000000000000000000000000000001 ' /proc/net/if_inet6 2>/dev/null
+}
+
+# Every socat and the events stream close fds 8 and 9: a child that kept the
+# sync or watcher lock open would hold it after this script exits, and no
+# watcher could ever start again.
+start_forward() {
+  local port="$1" gateway="$2" pids
+  setsid socat "TCP-LISTEN:${port},bind=127.0.0.1,fork,reuseaddr" \
+    "TCP:${gateway}:${port}" </dev/null >/dev/null 2>&1 8>&- 9>&- &
+  pids="$!"
+  if ipv6_loopback; then
+    setsid socat "TCP6-LISTEN:${port},bind=[::1],fork,reuseaddr" \
+      "TCP:${gateway}:${port}" </dev/null >/dev/null 2>&1 8>&- 9>&- &
+    pids+=$'\n'"$!"
+  fi
+  printf '%s\n' "${pids}" >"${STATE_DIR}/${port}.pid"
+}
+
+# One pass: forward every gateway-published TCP port that has no live forward,
+# then stop the forwards whose port nobody publishes any more. Returns 1 when
+# the daemon or the gateway cannot be reached; never exits, because the watcher
+# calls it in-process and must outlive a daemon restart.
+sync_ports() {
+  if ! docker info >/dev/null 2>&1; then
+    log_fail "cannot reach ${DOCKER_HOST:-the docker socket} - on the host: sudo ./bin/devbox docker setup --check"
+    return 1
+  fi
+
+  local gateway
+  gateway="$(getent hosts "${GATEWAY_HOST}" | awk '{ print $1; exit }')" || true
+  if [[ -z "${gateway}" ]]; then
+    log_fail "${GATEWAY_HOST} does not resolve - the container needs the host-gateway extra_hosts entry."
+    return 1
+  fi
+
+  # Pruning trusts this listing to be complete. A daemon that restarts mid-way
+  # answers "no containers" or fails an inspect, and taking that at face value
+  # would tear down every forward; so any failure below still adds forwards
+  # but prunes nothing - the next event or re-sync settles it.
+  local ids published='' complete=1
+  if ! ids="$(docker ps -q 2>/dev/null)"; then
+    log_warn 'docker ps failed; nothing changed'
+    return 1
+  fi
+  if [[ -n "${ids}" ]]; then
+    # One inspect over all of them, printing "<name> <containerPort>/<proto>
+    # <hostIp> <hostPort>" lines; a container with no published port prints
+    # nothing. `or` keeps the field count at four: an empty HostIp means a
+    # wildcard bind, and a missing field would shift the port out of the read
+    # and drop the publish without a word.
+    # shellcheck disable=SC2086 # one container id per word
+    published="$(docker inspect -f \
+      '{{ range $p, $b := .NetworkSettings.Ports }}{{ range $b }}{{ $.Name }} {{ $p }} {{ or .HostIp "0.0.0.0" }} {{ .HostPort }}
+{{ end }}{{ end }}' ${ids} 2>/dev/null)" || complete=0
+  fi
+
+  mkdir -p "${STATE_DIR}"
+  local -A wanted=()
+  local mirrored=0 skipped=0 pruned=0 name spec host_ip port file
+  while read -r name spec host_ip port; do
+    [[ -n "${port}" ]] || continue
+    name="${name#/}"
+    # UDP would need a second socat mode and no dev service here uses it.
+    [[ "${spec#*/}" == 'tcp' ]] || continue
+    # A loopback-bound publish is on the *host's* loopback: this container has
+    # no route to it, so a forward would succeed and then relay to nothing.
+    # The project's compose file has to publish on the gateway instead.
+    if [[ "${host_ip}" == 127.* || "${host_ip}" == '::1' ]]; then
+      skipped=$((skipped + 1))
+      if [[ -z "${WARNED["${name}:${port}"]:-}" ]]; then
+        log_warn "${name} publishes ${port} on ${host_ip}, the host's loopback; unreachable here."
+        log_warn "  set DOCKER_BIND_IP=${gateway} for that project - see docs/docker.md."
+        ((WATCHING == 0)) || WARNED["${name}:${port}"]=1
+      fi
+      continue
+    fi
+    # IPv4 and IPv6 publishes of one port arrive as two lines.
+    [[ -z "${wanted["${port}"]:-}" ]] || continue
+    wanted["${port}"]=1
+    if forward_alive "${port}"; then
+      continue
+    fi
+    # A dead IPv4 listener may have left its [::1] sibling running.
+    kill_forward "${port}" || true
+    if [[ -n "$(ss -ltnH "sport = :${port}" 2>/dev/null)" ]]; then
+      if [[ -z "${WARNED["taken:${port}"]:-}" ]]; then
+        log_warn "port ${port} is already taken inside the container; skipped"
+        ((WATCHING == 0)) || WARNED["taken:${port}"]=1
+      fi
+      continue
+    fi
+    start_forward "${port}" "${gateway}"
+    log_success "127.0.0.1:${port} -> ${GATEWAY_HOST}:${port} (${name})"
+    mirrored=$((mirrored + 1))
+  done <<<"${published}"
+
+  if ((complete)); then
+    for file in "${STATE_DIR}"/*.pid; do
+      [[ -e "${file}" ]] || continue
+      port="$(basename "${file}" .pid)"
+      [[ "${port}" =~ ^[0-9]+$ ]] || continue
+      [[ -z "${wanted["${port}"]:-}" ]] || continue
+      if kill_forward "${port}"; then
+        log_success "stopped the forward on 127.0.0.1:${port}: nothing publishes it any more"
+        pruned=$((pruned + 1))
+      fi
+    done
+  else
+    log_warn 'docker inspect failed (a container went away mid-sync?); pruned nothing this time'
+  fi
+
+  if ((WATCHING == 0)); then
+    if ((skipped > 0)); then
+      log_warn "${skipped} loopback-bound port(s) skipped."
+    fi
+    if ((mirrored == 0 && skipped == 0 && pruned == 0)); then
+      log_info 'Nothing new to mirror.'
+    fi
+  fi
+}
+
+# Runs one sync under the sync lock, so a manual `devbox-ports` and the
+# watcher's own sync never both start a socat for the same port: the loser's
+# would fail to bind, overwrite the pid file and orphan the live one.
+sync_locked() {
+  mkdir -p "${STATE_DIR}"
+  exec 8>>"${STATE_DIR}/sync.lock"
+  if ! flock -w 60 8; then
+    log_warn 'another devbox-ports sync held the lock for a minute; skipped'
+    exec 8>&-
+    return 1
+  fi
+  local status=0
+  sync_ports || status=$?
+  # Closing the only descriptor on the lock file releases the lock.
+  exec 8>&-
+  return "${status}"
+}
+
+require_socat() {
+  command -v socat >/dev/null 2>&1 || log_error 'socat is missing from this image.'
+}
+
+# Prints the watcher's pid when one is running.
+watcher_pid() {
+  local pid='' args
+  [[ -f "${WATCH_PID}" ]] || return 1
+  read -r pid <"${WATCH_PID}" || true
+  [[ "${pid}" =~ ^[0-9]+$ ]] || return 1
+  args="$(ps -ww -o args= -p "${pid}" 2>/dev/null)" || return 1
+  [[ "${args}" == *devbox-ports*watch* ]] || return 1
+  echo "${pid}"
+}
+
+# Sleeps in the background so a TERM is handled at once, not after the sleep.
+pause() {
+  sleep "$1" 8>&- 9>&- &
+  wait "$!" || true
+}
+
+watch_exit() {
+  # Only the watcher itself cleans up, never a subshell that inherited the trap.
+  [[ "${BASHPID}" == "$$" ]] || return 0
+  if [[ -n "${EVENTS_PID}" ]]; then
+    kill "${EVENTS_PID}" 2>/dev/null || true
+  fi
+  local pid=''
+  read -r pid 2>/dev/null <"${WATCH_PID}" || true
+  if [[ "${pid}" == "$$" ]]; then
+    rm -f "${WATCH_PID}"
+  fi
+}
+
+# Follows one events stream until it ends. The stream is opened *before* the
+# connect sync, so a container that starts between the two is still seen.
+# After an event the sync waits for DEBOUNCE quiet seconds - a `compose up` of
+# ten services is one sync, not ten - but never longer than MAX_DELAY, so a
+# stream that never goes quiet cannot starve it.
+follow_events() {
+  local fd status pending=0 first=0 timeout
+  exec {fd}< <(exec docker events --filter type=container --filter event=start --filter event=die \
+    --format '{{ .Action }} {{ .Actor.Attributes.name }}' 2>/dev/null 8>&- 9>&-)
+  EVENTS_PID="$!"
+  sync_locked || true
+  while :; do
+    timeout="${RESYNC}"
+    if ((pending)); then
+      timeout="${DEBOUNCE}"
+    fi
+    if read -r -t "${timeout}" -u "${fd}" _; then
+      if ((pending == 0)); then
+        pending=1
+        first="${SECONDS}"
+      fi
+      if ((SECONDS - first >= MAX_DELAY)); then
+        sync_locked || true
+        pending=0
+      fi
+      continue
+    else
+      status=$?
+    fi
+    # Above 128 is the timeout: a quiet stream, so sync - the debounced burst,
+    # or the idle re-sync. Anything else is the stream ending.
+    if ((status > 128)); then
+      sync_locked || true
+      pending=0
+      continue
+    fi
+    break
+  done
+  exec {fd}<&-
+  kill "${EVENTS_PID}" 2>/dev/null || true
+  EVENTS_PID=''
+}
+
+cmd_watch() {
+  require_socat
+  mkdir -p "${STATE_DIR}"
+
+  if [[ "${1:-}" == '--detach' ]]; then
+    local pid
+    if pid="$(watcher_pid)"; then
+      log_info "The watcher is already running (pid ${pid})."
+      return 0
+    fi
+    # One generation of history is enough for a log that records changes only.
+    if [[ -f "${WATCH_LOG}" ]] && (($(wc -c <"${WATCH_LOG}") > 1048576)); then
+      mv -f "${WATCH_LOG}" "${WATCH_LOG}.1"
+    fi
+    # A new session with no terminal: the watcher outlives the shell or pane
+    # that started it, and is re-parented to tini, which reaps it.
+    setsid -f "$0" watch </dev/null >>"${WATCH_LOG}" 2>&1
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+      if pid="$(watcher_pid)"; then
+        log_success "Started the watcher (pid ${pid}); log: ${WATCH_LOG}"
+        return 0
+      fi
+      sleep 0.1
+    done
+    log_fail "The watcher did not start; see ${WATCH_LOG}"
+    return 1
+  elif [[ -n "${1:-}" ]]; then
+    usage >&2
+    log_error "Unknown option: $1"
+  fi
+
+  # Single instance: the lock is held for the watcher's whole life and dies
+  # with it, so a SIGKILLed watcher never blocks the next one.
+  exec 9>>"${STATE_DIR}/watch.lock"
+  if ! flock -n 9; then
+    local running
+    running="$(watcher_pid || true)"
+    log_info "A watcher is already running${running:+ (pid ${running})}; nothing to do."
+    return 0
+  fi
+  WATCHING=1
+  echo "$$" >"${WATCH_PID}"
+  trap watch_exit EXIT
+  trap 'exit 0' TERM INT HUP
+  log_info "watching ${DOCKER_HOST:-the default docker socket} (pid $$)"
+
+  # Backoff doubles while the daemon is unreachable or a stream ends quickly,
+  # and resets once a stream has held for a minute - a daemon restart costs a
+  # second, a daemon that is down costs one probe a minute.
+  local backoff=1 waiting=0 started
+  while :; do
+    if ! docker info >/dev/null 2>&1; then
+      if ((waiting == 0)); then
+        log_info 'the project daemon is not reachable; retrying with backoff'
+        waiting=1
+      fi
+      pause "${backoff}"
+      backoff=$((backoff * 2 > BACKOFF_MAX ? BACKOFF_MAX : backoff * 2))
+      continue
+    fi
+    if ((waiting)); then
+      log_info 'the project daemon is reachable again'
+      waiting=0
+    fi
+    started="${SECONDS}"
+    follow_events
+    log_info 'the docker events stream ended; reconnecting'
+    if ((SECONDS - started >= 60)); then
+      backoff=1
+    else
+      pause "${backoff}"
+      backoff=$((backoff * 2 > BACKOFF_MAX ? BACKOFF_MAX : backoff * 2))
+    fi
+  done
 }
 
 cmd_sync() {
-  command -v socat >/dev/null 2>&1 || log_error 'socat is missing from this image.'
-  docker info >/dev/null 2>&1 ||
-    log_error "cannot reach ${DOCKER_HOST:-the docker socket} - on the host: sudo ./bin/devbox docker setup --check"
-
-  local gateway
-  gateway="$(getent hosts "${GATEWAY_HOST}" | awk '{ print $1; exit }')"
-  [[ -n "${gateway}" ]] ||
-    log_error "${GATEWAY_HOST} does not resolve - the container needs the host-gateway extra_hosts entry."
-
-  mkdir -p "${STATE_DIR}"
-  local mirrored=0 skipped=0 container port proto spec host_ip
-  # One inspect per container, printing "<containerPort>/<proto> <hostIp> <hostPort>"
-  # lines; a container with no published port prints nothing.
-  while read -r container; do
-    [[ -n "${container}" ]] || continue
-    while read -r spec host_ip port; do
-      [[ -n "${port}" ]] || continue
-      proto="${spec#*/}"
-      # UDP would need a second socat mode and no dev service here uses it.
-      [[ "${proto}" == 'tcp' ]] || continue
-      # A loopback-bound publish is on the *host's* loopback: this container has
-      # no route to it, so a forward would succeed and then relay to nothing.
-      # The project's compose file has to publish on the gateway instead.
-      if [[ "${host_ip}" == 127.* || "${host_ip}" == '::1' ]]; then
-        log_warn "${container} publishes ${port} on ${host_ip}, the host's loopback; unreachable here."
-        log_warn "  set DOCKER_BIND_IP=${gateway} for that project - see docs/docker.md."
-        skipped=$((skipped + 1))
-        continue
-      fi
-      if forward_alive "${port}"; then
-        continue
-      fi
-      if ss -ltnH "sport = :${port}" | grep -q .; then
-        log_warn "port ${port} is already taken inside the container; skipped"
-        continue
-      fi
-      setsid socat "TCP-LISTEN:${port},bind=127.0.0.1,fork,reuseaddr" \
-        "TCP:${gateway}:${port}" >/dev/null 2>&1 &
-      echo "$!" >"${STATE_DIR}/${port}.pid"
-      log_success "127.0.0.1:${port} -> ${GATEWAY_HOST}:${port} (${container})"
-      mirrored=$((mirrored + 1))
-    done < <(docker inspect -f \
-      '{{ range $p, $b := .NetworkSettings.Ports }}{{ range $b }}{{ $p }} {{ or .HostIp "0.0.0.0" }} {{ .HostPort }}
-{{ end }}{{ end }}' "${container}")
-  done < <(docker ps --format '{{.Names}}')
-
-  # `or` above keeps the field count at three: an empty HostIp means a wildcard
-  # bind, and a missing field would shift ${port} out of the read and drop the
-  # publish without a word.
-  if ((skipped > 0)); then
-    log_warn "${skipped} loopback-bound port(s) skipped."
-  fi
-  if ((mirrored == 0)) && ((skipped == 0)); then
-    log_info 'Nothing new to mirror.'
-  fi
+  require_socat
+  sync_locked || exit 1
   cmd_status
 }
 
 cmd_stop() {
-  local file port pid stopped=0
+  local pid file port stopped=0
+  # The watcher first, or its next sync would bring the forwards straight back.
+  if pid="$(watcher_pid)"; then
+    kill "${pid}" 2>/dev/null || true
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+      watcher_pid >/dev/null || break
+      sleep 0.2
+    done
+    if watcher_pid >/dev/null; then
+      log_warn "the watcher (pid ${pid}) did not stop; its next sync may restore forwards"
+    else
+      log_success "stopped the watcher (pid ${pid})"
+    fi
+  fi
+  mkdir -p "${STATE_DIR}"
+  # Under the sync lock, so a sync already in flight finishes before this runs.
+  exec 8>>"${STATE_DIR}/sync.lock"
+  flock -w 60 8 || log_warn 'a sync held the lock for a minute; stopping anyway'
   for file in "${STATE_DIR}"/*.pid; do
     [[ -e "${file}" ]] || continue
     port="$(basename "${file}" .pid)"
-    pid="$(cat "${file}")"
-    if [[ -n "${pid}" ]] && kill "${pid}" 2>/dev/null; then
+    [[ "${port}" =~ ^[0-9]+$ ]] || continue
+    if kill_forward "${port}"; then
       log_success "stopped the forward on 127.0.0.1:${port}"
       stopped=$((stopped + 1))
     fi
-    rm -f "${file}"
   done
+  exec 8>&-
   ((stopped > 0)) || log_info 'No forwards were running.'
+  log_info 'Start the mirror again with: devbox-ports watch --detach'
 }
 
+# Read-only: `devbox doctor host` runs it, so a dead forward is reported, not
+# cleaned up - the next sync re-creates or prunes it.
 cmd_status() {
-  local file port live=0
+  local file port pid live=0 pids
   for file in "${STATE_DIR}"/*.pid; do
     [[ -e "${file}" ]] || continue
     port="$(basename "${file}" .pid)"
-    if forward_alive "${port}"; then
-      printf '  127.0.0.1:%-6s -> %s:%s\n' "${port}" "${GATEWAY_HOST}" "${port}"
-      live=$((live + 1))
+    [[ "${port}" =~ ^[0-9]+$ ]] || continue
+    forward_alive "${port}" || continue
+    pids=()
+    mapfile -t pids <"${file}"
+    if ((${#pids[@]} > 1)) && forward_pid_ok "${pids[1]}" "${port}"; then
+      printf '  127.0.0.1:%-6s -> %s:%s (also [::1])\n' "${port}" "${GATEWAY_HOST}" "${port}"
     else
-      rm -f "${file}"
+      printf '  127.0.0.1:%-6s -> %s:%s\n' "${port}" "${GATEWAY_HOST}" "${port}"
     fi
+    live=$((live + 1))
   done
   ((live > 0)) || log_info 'No live forwards.'
+  if pid="$(watcher_pid)"; then
+    log_success "watcher running (pid ${pid}); log: ${WATCH_LOG}"
+  else
+    log_warn 'watcher not running - new ports are not mirrored: devbox-ports watch --detach'
+  fi
 }
 
 case "${1:-sync}" in
 sync) cmd_sync ;;
+watch) cmd_watch "${2:-}" ;;
 stop) cmd_stop ;;
 status) cmd_status ;;
 -h | --help | help) usage ;;
