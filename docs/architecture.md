@@ -59,7 +59,7 @@ before keys, keys before `sshd`, or the box starts unreachable:
 | 2   | `sshd` host key     | Kept on the bind mount, so a rebuild or restore keeps the laptop's `known_hosts` valid                     |
 | 3   | `authorized_keys`   | Rebuilt every start from `https://github.com/<DEVBOX_GITHUB_USER>.keys` and `DEVBOX_EXTRA_AUTHORIZED_KEYS` |
 | 4   | Bootstrap           | `container/bootstrap.sh`, idempotent; a failure logs and continues rather than cost SSH access             |
-| 5   | Project-port mirror | `devbox-ports`; forwards live in this container's netns and are lost on every recreate                     |
+| 5   | Project-port mirror | `devbox-ports watch --detach`: syncs on connect and after container events, lost forwards included         |
 | 6   | `moshi-hook` daemon | Backgrounded, not supervised: there is no systemd, so it becomes a child of `sshd`, reaped by tini         |
 | 7   | `sshd`              | `exec /usr/sbin/sshd -D -e` with `container/sshd_config`                                                   |
 

@@ -101,7 +101,7 @@ reachable at `host.docker.internal:<port>`; `devbox-ports` mirrors it to `127.0.
 _host's_ loopback, invisible to the Devbox. Tunnel either way:
 
 ```bash
-ssh -N -L 5432:localhost:5432 devbox &                  # after `devbox-ports` mirrors the port
+ssh -N -L 5432:localhost:5432 devbox &                  # through the `devbox-ports` mirror
 ssh -N -L 5432:host.docker.internal:5432 devbox &        # directly, without the mirror
 ```
 

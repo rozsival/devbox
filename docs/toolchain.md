@@ -111,8 +111,7 @@ Projects with their own containers reach Docker via a second, rootless host daem
 [Docker](docker.md) for the model and the one-time `sudo ./bin/devbox docker setup`.
 
 ```bash
-docker compose up -d
-devbox-ports            # mirrors published ports onto 127.0.0.1
+docker compose up -d   # published ports appear on 127.0.0.1 by themselves: the devbox-ports watcher mirrors them
 ```
 
 > [!IMPORTANT]
