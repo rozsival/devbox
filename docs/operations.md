@@ -110,7 +110,7 @@ The compose healthcheck, `ss -ltn | grep -q ":2222"` every 30s with a 20s start 
 silently broken) for a container up without a listening sshd.
 
 `doctor` also probes `docker --version`, `docker compose version`, whether the project Docker daemon is reachable from
-the container and rootless, and whether `host.docker.internal` resolves.
+the container and rootless, whether `host.docker.internal` resolves, and whether the `devbox-ports` watcher runs.
 
 ## 🧯 Troubleshooting
 
