@@ -46,13 +46,16 @@
 #                   `<bot-user-id>+<app-slug>[bot]@users.noreply.github.com`
 #                   (`gh api 'users/<app-slug>[bot]' --jq .id`). Defaults to the
 #                   default identity's.
-#   app             Directory holding the identity's GitHub App `app-id` and
-#                   `app.pem` (mode 600). Every identity needs one: PATs are
-#                   read-only, so where the App is installed on the repository
-#                   an agent touches, the repository-scoped installation token
-#                   the credential helper mints is the only way that agent
-#                   writes. Elsewhere it can clone and fetch with the PAT, never
-#                   push. Without `app`, the identity's agents can only read.
+#   app             Directory holding the identity's GitHub App `app-id`, plus
+#                   on the laptop its private key, `app.pem` (mode 600). On the
+#                   devbox the key never goes here: the workstation's token
+#                   broker holds it (`sudo ./bin/devbox broker key <slug>`),
+#                   and `broker setup` reads `app-id` from here. Every identity
+#                   needs one: PATs are read-only, so where the App is installed
+#                   on the repository an agent touches, the repository-scoped
+#                   installation token is the only way that agent writes.
+#                   Elsewhere it can clone and fetch with the PAT, never push.
+#                   Without `app`, the identity's agents can only read.
 #   host            Forge host; default `github.com`. Set it to a GitHub
 #                   Enterprise host to put that identity on that instance - the
 #                   HTTPS rewrite and the API the credential helper calls both

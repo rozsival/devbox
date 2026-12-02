@@ -22,15 +22,15 @@ panes that keep running across disconnects — the container is the agent sandbo
 
 ## ✨ Highlights
 
-| Feature                  | What it gives you                                                                                                        |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
-| **Agent sandbox**        | Agents with bypassed permissions reach the project tree, the internet and LAN, and a rootless project Docker daemon only |
-| **Tailnet-only access**  | One `sshd` port, published on the Tailscale address (`BIND_ADDR`) and loopback — never `0.0.0.0`                         |
-| **No private keys**      | Public keys only; manual git borrows the laptop's 1Password agent, agent git gets HTTPS and per-operation tokens         |
-| **Multiple identities**  | One `identities.conf` routes git author, signing key and GitHub token by directory and GitHub owner                      |
-| **Project Docker**       | `docker compose` against a rootless sibling daemon, with path identity and project ports kept off the Tailnet            |
-| **Persistent workspace** | herdr panes in the container survive client exit; `/home/dev` is a host bind mount that survives every rebuild           |
-| **One CLI, both sides**  | `./bin/devbox` for workstation and laptop, with a `doctor` acceptance test on each                                       |
+| Feature                  | What it gives you                                                                                                                                             |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Agent sandbox**        | Agents with bypassed permissions reach the project tree, the internet and LAN, and a rootless project Docker daemon only                                      |
+| **Tailnet-only access**  | One `sshd` port, published on the Tailscale address (`BIND_ADDR`) and loopback — never `0.0.0.0`                                                              |
+| **No private keys**      | Public keys only; manual git borrows the laptop's 1Password agent, agent git gets HTTPS and per-operation tokens from a host-side broker holding the App keys |
+| **Multiple identities**  | One `identities.conf` routes git author, signing key and GitHub token by directory and GitHub owner                                                           |
+| **Project Docker**       | `docker compose` against a rootless sibling daemon, with path identity and project ports kept off the Tailnet                                                 |
+| **Persistent workspace** | herdr panes in the container survive client exit; `/home/dev` is a host bind mount that survives every rebuild                                                |
+| **One CLI, both sides**  | `./bin/devbox` for workstation and laptop, with a `doctor` acceptance test on each                                                                            |
 
 > [!IMPORTANT]
 > The container **is** the sandbox: agents never reach the host filesystem, the host's root Docker daemon or a private

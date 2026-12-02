@@ -61,7 +61,7 @@ One `[slug]` block per identity, `slug` lowercase `[a-z][a-z0-9_]*`:
 | `pubkey`                    | The laptop's _public_ authentication key, one line, as in `~/.ssh/id_<slug>.pub`. Devbox only: it holds no private key. Empty disables SSH-as-you for that tree.                                                                                                                                                                                                                                     | empty                                                  |
 | `signing_pubkey`            | The matching _public_ signing key. GitHub registers authentication and signing keys separately; signing with the auth key shows _Unverified_.                                                                                                                                                                                                                                                        | empty                                                  |
 | `agent_name`, `agent_email` | Author of agent commits in that tree — the identity's App bot, `<app-slug>[bot]` and `<bot-user-id>+<app-slug>[bot]@users.noreply.github.com` (`gh api 'users/<app-slug>[bot]' --jq .id`).                                                                                                                                                                                                           | the default identity's                                 |
-| `app`                       | Directory holding the identity's GitHub App `app-id` + `app.pem` (mode 600) — see [`devbox-git-credential`](#devbox-git-credential). Every identity gets one: PATs are read-only, so it is the only way an agent writes.                                                                                                                                                                             | none — agents in that tree can only read               |
+| `app`                       | Directory holding the identity's GitHub App `app-id`, plus `app.pem` (mode 600) on the laptop only — on the Devbox the key lives with the workstation's [token broker](secrets.md#-github-app-token-broker) — see [`devbox-git-credential`](#devbox-git-credential). Every identity gets one: PATs are read-only, so it is the only way an agent writes.                                             | none — agents in that tree can only read               |
 | `host`                      | Forge host. A GitHub Enterprise host moves the HTTPS rewrite, the API this identity's credentials use, and every `orgs` pattern onto that instance.                                                                                                                                                                                                                                                  | `github.com`                                           |
 | `orgs`                      | GitHub owners (orgs or user logins) whose repositories this identity pushes to — space- or comma-separated, spelled exactly as GitHub spells them (matching is case-sensitive). Required for any identity whose `pubkey` differs from its host's plain key, since nothing else would ever select it. See [Cloning](#-cloning).                                                                       | none — the plain key and the default identity's author |
 
@@ -344,27 +344,36 @@ Configured with `useHttpPath`: requests name the repository. Each request is ans
 serve the request's host — the one owning the working directory first, then the rest in config order, so two accounts
 with two Apps on the same host stay apart:
 
-1. For each candidate identity with `app` credentials (`app-id` + `app.pem`) at that path: sign a JWT (RS256,
-   `openssl`; handed to `curl` on stdin, never on its command line, which any local user can read), call
-   `GET /repos/{owner}/{repo}/installation` against that identity's API (`https://api.github.com`, or
-   `https://<host>/api/v3` for a GitHub Enterprise `host`). `200` → mint an installation token
-   (`POST /app/installations/{id}/access_tokens`, `repositories:[repo]`, one hour) and use it. `404` → try the next
-   candidate identity; any other status, or a failed mint, → hard failure, never a silent PAT downgrade.
+1. For each candidate identity with an App: sign a JWT (RS256, `openssl`; handed to `curl` on stdin, never on its
+   command line, which any local user can read), call `GET /repos/{owner}/{repo}/installation` against that identity's
+   API (`https://api.github.com`, or `https://<host>/api/v3` for a GitHub Enterprise `host`). `200` → mint an
+   installation token (`POST /app/installations/{id}/access_tokens`, `repositories:[repo]`, one hour) and use it.
+   `404` → try the next candidate identity; any other status, or a failed mint, → hard failure, never a silent PAT
+   downgrade.
 2. Otherwise, the read-only fine-grained PAT of the identity the working directory belongs to — `devbox-gh-token`, the
    same rule `gh` and git's `includeIf` use. A clone or fetch succeeds, a push is refused by GitHub.
+
+Who does step 1 depends on the machine, decided by the image's `/etc/devbox-env` marker (the one behind `DEVBOX_ENV`),
+never by an environment variable an agent could set:
+
+| Machine | Step 1 runs                                                                                                                                                                                                                                                                                                                                                                                                            |
+| ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Devbox  | In the workstation's [token broker](secrets.md#-github-app-token-broker), over `/run/devbox-broker/broker.sock` (`socat`). The helper sends the candidate slugs and `owner/repo`; the broker signs with a key the container cannot read, against the API URL pinned in its own root-owned `apps.conf`. No local fallback: a missing socket, a timeout, an empty or garbled reply is an error, never "no App installed" |
+| Laptop  | Locally, from each identity's `app` directory (`app-id` + `app.pem`, mode 600)                                                                                                                                                                                                                                                                                                                                         |
 
 Any failure past the host check also prints `quit=1`: git otherwise reads a failed helper as "no answer" and asks the
 next source, an askpass program. A failure therefore ends the operation, with the helper's one-line reason. A failed App
 lookup or mint is never cached, and `devbox-git-credential token` exits non-zero on it, so the `gh` shim stops there
 instead of falling back to the PAT. Only a definitive "App not installed" (every candidate `404`) falls back.
 
-`store` and `erase` are accepted and ignored. Three subcommands inspect or reset it:
+`store` and `erase` are accepted and ignored. Four subcommands inspect or reset it:
 
 | Command                                          | Prints                                                                                                                                                                                                                         |
 | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `devbox-git-credential explain owner/repo [dir]` | Which path a request would take — `app:<slug>:<installation-id>` or `pat:<slug>` — without minting anything                                                                                                                    |
 | `devbox-git-credential token owner/repo [dir]`   | Just the App token, or nothing when no App covers the repository, and exits 1 when the lookup or mint fails: the `gh` shim's way to act as the same bot in an agent session ([Secrets](secrets.md#agent-sessions-use-the-app)) |
 | `devbox-git-credential forget [owner/repo]`      | The cache entries it dropped — every identity's for that repository, or all of them without one; run after an App's permissions change ([Secrets](secrets.md#changing-app-permissions))                                        |
+| `devbox-git-credential status`                   | Devbox only: the broker's answer — each configured identity, its App id and API URL, and whether the broker holds its key; no secrets. `bootstrap` and `devbox doctor host` ask it                                             |
 
 Minting takes two API round trips (~0.75 s), so the App answer is cached per repository and per working directory's
 identity: a token for 30 of its 60 minutes (whoever receives it keeps at least half an hour — `gh run watch` included),
@@ -690,10 +699,11 @@ and account-wide agent commands (`gh repo list`, `gh api user`), keep the PAT. S
 ### How do I add a third account?
 
 One `[slug]` block in `~/.config/devbox/identities.conf` with its own `app` directory, a read-only `GH_TOKEN_<SLUG>` in
-`~/.config/devbox/secrets.env`, the App's `app-id` + `app.pem`, and the
-identity's two public keys, already on GitHub. Apply with `./bin/devbox sync identities` from the laptop, or
-`./bin/devbox bootstrap` on the Devbox alone — no code change, nowhere. See [The identity
-registry](#-the-identity-registry).
+`~/.config/devbox/secrets.env`, the App's `app-id` (plus `app.pem` on the laptop), and the identity's two public keys,
+already on GitHub. Apply with `./bin/devbox sync identities` from the laptop, or `./bin/devbox bootstrap` on the Devbox
+alone — no code change, nowhere. On the workstation, `sudo ./bin/devbox broker setup` adds the App to the broker and
+`sudo ./bin/devbox broker key <slug>` imports its key ([Secrets](secrets.md#-github-app-token-broker)). See
+[The identity registry](#-the-identity-registry).
 
 ### Can two identities be the same GitHub account?
 
@@ -718,7 +728,8 @@ sync.
 Point both blocks' `app` field at the same directory. `devbox-git-credential` tries the working directory's own identity
 first and then the rest in config order, so whichever one the App is actually installed for answers
 `GET /repos/{owner}/{repo}/installation` with `200`; the other falls through. One App installed on repositories from two
-orgs works the same way as two Apps, at the cost of both identities sharing one `app.pem` to protect.
+orgs works the same way as two Apps, at the cost of both identities sharing one key to protect. On the Devbox the broker
+holds keys per identity, so import that one key under both slugs (`broker key <slug>` twice).
 
 ### What happens if I run an agent session by hand inside `ssh -A devbox`?
 

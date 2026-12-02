@@ -136,7 +136,7 @@ ssh <workstation> 'cd ~/devbox && ./bin/devbox env'
 
 `install` symlinks `~/.local/bin/devbox` onto this checkout and installs its bash completion; every `deploy` does the
 same on the workstation, so from then on `devbox <TAB>` works in any new shell on either machine. See
-[`devbox install`](cli.md#-devbox-install). `deploy` ships only the runtime files (`bin/`, `container/`, `home/`,
+[`devbox install`](cli.md#-devbox-install). `deploy` ships only the runtime files (`bin/`, `container/`, `home/`, `host/`,
 `Dockerfile`, `docker-compose.yml`, `.env.example`), not `docs/` or the agent skills.
 
 `.push.env` (gitignored) holds `DEVBOX_HOST`, the default for `deploy`'s `<workstation>` argument, and optionally
@@ -154,7 +154,17 @@ refusing while the container runs (before the first `start`). Run it in an inter
 cd ~/devbox && sudo ./bin/devbox docker setup
 ```
 
-`--check` reports what's missing, unchanged otherwise; see [Docker](docker.md). Then start the container:
+`--check` reports what's missing, unchanged otherwise; see [Docker](docker.md). Then install the GitHub App token
+broker, which keeps the App private keys on the workstation, outside the container
+([Secrets](secrets.md#-github-app-token-broker)):
+
+```bash
+cd ~/devbox && sudo ./bin/devbox broker setup
+```
+
+On a first install the registry below does not exist yet, so it starts with no Apps; re-run it once `identities.conf`
+and each App's `app-id` are in place, then import each App's key with `sudo ./bin/devbox broker key <slug>`. Then start
+the container:
 
 ```bash
 ssh <workstation> 'cd ~/devbox && ./bin/devbox start && ./bin/devbox doctor'
@@ -167,7 +177,8 @@ because the example is a _valid_ file and bootstrap would otherwise configure gi
 Fill it in from a shell in the container (`ssh <workstation> 'cd ~/devbox && ./bin/devbox shell'`, or any login shell
 there): one `[slug]` block per account — name, email, the laptop's public keys — with exactly one block omitting `dir`
 to become the default identity. Then re-run `./bin/devbox bootstrap` to derive `~/.ssh/config`, `~/.gitconfig`, the
-agent gitconfigs and `allowed_signers` from it. It lives on the bind mount, so it survives every rebuild;
+agent gitconfigs and `allowed_signers` from it. For every identity with an `app` directory, write the App's id to
+`<app>/app-id` there — its private key goes to the workstation's broker instead, never into the container. It lives on the bind mount, so it survives every rebuild;
 `./bin/devbox sync identities` copies the laptop's own copy over instead of retyping it. See
 [Git Identities](git.md).
 
@@ -273,17 +284,18 @@ fixes. Details: [CLI Reference](cli.md#-devbox-doctor).
 
 ## 🧾 `.env` reference
 
-| Variable                       | Default                | Purpose                                                                         |
-| ------------------------------ | ---------------------- | ------------------------------------------------------------------------------- |
-| `BIND_ADDR`                    | _(empty)_              | Publish address; empty = `start`, `stop`, `logs`, `ps` refuse                   |
-| `DEVBOX_SSH_PORT`              | `2223`                 | Host port (container always uses `2222`)                                        |
-| `DEVBOX_DATA_DIR`              | `/home/dev`            | Host path; must equal container home (path identity)                            |
-| `HOST_UID` / `HOST_GID`        | `1001`                 | Dedicated `dev` host user; owns the data dir and project daemon                 |
-| `DEVBOX_DOCKER_SOCKET_DIR`     | `/run/devbox`          | Project daemon socket dir, bind-mounted into the container                      |
-| `DEVBOX_TAILNET_ALLOW`         | _(empty)_              | `<peer>:<port>` Tailnet services the Devbox may open; applied by `docker setup` |
-| `TZ`                           | `Europe/Prague`        | Container timezone                                                              |
-| `DEVBOX_GITHUB_USER`           | `your-github-username` | Seeds keys from `github.com/<user>.keys`                                        |
-| `DEVBOX_EXTRA_AUTHORIZED_KEYS` | _(empty)_              | Extra keys, newline-separated                                                   |
+| Variable                       | Default                | Purpose                                                                           |
+| ------------------------------ | ---------------------- | --------------------------------------------------------------------------------- |
+| `BIND_ADDR`                    | _(empty)_              | Publish address; empty = `start`, `stop`, `logs`, `ps` refuse                     |
+| `DEVBOX_SSH_PORT`              | `2223`                 | Host port (container always uses `2222`)                                          |
+| `DEVBOX_DATA_DIR`              | `/home/dev`            | Host path; must equal container home (path identity)                              |
+| `HOST_UID` / `HOST_GID`        | `1001`                 | Dedicated `dev` host user; owns the data dir and project daemon                   |
+| `DEVBOX_DOCKER_SOCKET_DIR`     | `/run/devbox`          | Project daemon socket dir, bind-mounted into the container                        |
+| `DEVBOX_BROKER_SOCKET_DIR`     | `/run/devbox-broker`   | GitHub App token broker socket dir, bind-mounted read-only; set by `broker setup` |
+| `DEVBOX_TAILNET_ALLOW`         | _(empty)_              | `<peer>:<port>` Tailnet services the Devbox may open; applied by `docker setup`   |
+| `TZ`                           | `Europe/Prague`        | Container timezone                                                                |
+| `DEVBOX_GITHUB_USER`           | `your-github-username` | Seeds keys from `github.com/<user>.keys`                                          |
+| `DEVBOX_EXTRA_AUTHORIZED_KEYS` | _(empty)_              | Extra keys, newline-separated                                                     |
 
 `.env` carries no git identity: who this box is, per account and per directory tree, lives in
 `~/.config/devbox/identities.conf` (see [step 3](#3-deploy-and-configure)), never in `.env` or `docker-compose.yml`.
@@ -338,7 +350,7 @@ would expose Devbox publicly.
 ### Does `devbox deploy` overwrite my host configuration?
 
 No — it never touches `.env`, `data/`, `docker-compose.override.yml`, `docker-compose.tailnet.yml` or `.git/`, and it only syncs the runtime files
-(`bin/`, `container/`, `home/`, `Dockerfile`, `docker-compose.yml`, `.env.example`). Anything else in `~/devbox` on the
+(`bin/`, `container/`, `home/`, `host/`, `Dockerfile`, `docker-compose.yml`, `.env.example`). Anything else in `~/devbox` on the
 workstation is removed by the next deploy.
 
 ### Do I need to re-run `env` after a redeploy?

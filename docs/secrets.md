@@ -17,28 +17,31 @@
 
 ### Layers
 
-| Layer                  | Holds                                    | Scope of a leak                                    |
-| ---------------------- | ---------------------------------------- | -------------------------------------------------- |
-| Identity (public keys) | `~/.ssh/id_<slug>.pub`, one per identity | none alone — selects the forwarded key GitHub sees |
-| Box-wide tools         | `secrets.env`, agent logins, App keys    | every agent on the box                             |
-| Per project            | that project's `.env`                    | one project                                        |
+| Layer                  | Holds                                    | Scope of a leak                                        |
+| ---------------------- | ---------------------------------------- | ------------------------------------------------------ |
+| Identity (public keys) | `~/.ssh/id_<slug>.pub`, one per identity | none alone — selects the forwarded key GitHub sees     |
+| Box-wide tools         | `secrets.env`, agent logins              | every agent on the box                                 |
+| Workstation host       | GitHub App private keys (token broker)   | none from the box — it can ask for tokens, not the key |
+| Per project            | that project's `.env`                    | one project                                            |
 
 ### Where each secret lives
 
-Everything is on the `/home/dev` bind mount, so it survives rebuilds and is set up once per host.
+Everything but the App private keys is on the `/home/dev` bind mount, so it survives rebuilds and is set up once per
+host. The App keys are on the workstation itself, outside the container ([below](#-github-app-token-broker)).
 
-| Secret                                   | Lives in                                                             | Set up by                                                                   |
-| ---------------------------------------- | -------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| SSH public keys, one pair per identity   | `~/.ssh/id_*.pub` (authentication), `~/.ssh/signing_*.pub` (signing) | `bootstrap`, from `identities.conf` — no private key present                |
-| `gh` tokens, one per identity            | `~/.config/devbox/secrets.env`                                       | you, a read-only fine-grained PAT each ([below](#-github-cli))              |
-| MCP server tokens, one per server        | `~/.config/devbox/secrets.env`                                       | you, `MCP_TOKEN_<NAME>` each ([below](#-mcp-server-tokens))                 |
-| Claude Code login                        | `~/.claude/.credentials.json`                                        | you, once, `/login` in `claude` ([below](#claude-code))                     |
-| OMP login                                | `~/.omp/agent/agent.db`                                              | you, once, `/login` in `omp` ([below](#omp))                                |
-| Codex login                              | `~/.codex/auth.json`                                                 | you, once, `codex login --device-auth` ([below](#codex))                    |
-| Model API keys (optional)                | `~/.config/devbox/secrets.env`                                       | you, only for providers you use by key                                      |
-| GitHub App credentials, one per identity | the directory the identity's `app` field names                       | you, `app-id` + `app.pem` at mode 600 ([Git](git.md#devbox-git-credential)) |
-| Per-project secrets                      | `<project>/.env`                                                     | you, rendered on the laptop ([below](#-per-project-secrets))                |
-| GCP service-account key                  | `~/.config/gcloud/<gcp-project>-*.json`                              | you, one per project, mode 600 ([below](#provisioning-a-key))               |
+| Secret                                   | Lives in                                                             | Set up by                                                                       |
+| ---------------------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| SSH public keys, one pair per identity   | `~/.ssh/id_*.pub` (authentication), `~/.ssh/signing_*.pub` (signing) | `bootstrap`, from `identities.conf` — no private key present                    |
+| `gh` tokens, one per identity            | `~/.config/devbox/secrets.env`                                       | you, a read-only fine-grained PAT each ([below](#-github-cli))                  |
+| MCP server tokens, one per server        | `~/.config/devbox/secrets.env`                                       | you, `MCP_TOKEN_<NAME>` each ([below](#-mcp-server-tokens))                     |
+| Claude Code login                        | `~/.claude/.credentials.json`                                        | you, once, `/login` in `claude` ([below](#claude-code))                         |
+| OMP login                                | `~/.omp/agent/agent.db`                                              | you, once, `/login` in `omp` ([below](#omp))                                    |
+| Codex login                              | `~/.codex/auth.json`                                                 | you, once, `codex login --device-auth` ([below](#codex))                        |
+| Model API keys (optional)                | `~/.config/devbox/secrets.env`                                       | you, only for providers you use by key                                          |
+| GitHub App id, one per identity          | `app-id` in the directory the identity's `app` field names           | you, one line ([Git](git.md#devbox-git-credential))                             |
+| GitHub App private key, one per identity | the workstation's `/etc/devbox-broker/keys/<slug>.cred`, encrypted   | you, `sudo ./bin/devbox broker key <slug>` ([below](#-github-app-token-broker)) |
+| Per-project secrets                      | `<project>/.env`                                                     | you, rendered on the laptop ([below](#-per-project-secrets))                    |
+| GCP service-account key                  | `~/.config/gcloud/<gcp-project>-*.json`                              | you, one per project, mode 600 ([below](#provisioning-a-key))                   |
 
 ---
 
@@ -47,12 +50,12 @@ Everything is on the `/home/dev` bind mount, so it survives rebuilds and is set 
 Everything here needs a browser or a secret, so none of it is automated. `bootstrap` prints the steps still open, except
 the OMP login.
 
-| #   | Step                         | Details                                                                                                                                                                                |
-| --- | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | Set identity public keys     | `pubkey` and `signing_pubkey` per identity in `identities.conf` — see [Git Identities](git.md#-signing)                                                                                |
-| 2   | Fill `secrets.env`           | A read-only `GH_TOKEN_<SLUG>` per identity ([permissions](#permissions-per-token)), an `MCP_TOKEN_<NAME>` per MCP server that takes a bearer token; model API keys only if you use any |
-| 3   | Place GitHub App credentials | Every identity's `app` directory: `app-id` and `app.pem` (mode 600) — without them its agents can only read                                                                            |
-| 4   | Log the agents in            | `/login` once in `omp` and once in `claude`, `codex login --device-auth` once — see [Agent logins](#-agent-logins)                                                                     |
+| #   | Step                     | Details                                                                                                                                                                                                                         |
+| --- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | Set identity public keys | `pubkey` and `signing_pubkey` per identity in `identities.conf` — see [Git Identities](git.md#-signing)                                                                                                                         |
+| 2   | Fill `secrets.env`       | A read-only `GH_TOKEN_<SLUG>` per identity ([permissions](#permissions-per-token)), an `MCP_TOKEN_<NAME>` per MCP server that takes a bearer token; model API keys only if you use any                                          |
+| 3   | Set up the GitHub Apps   | Every identity's `app` directory gets its `app-id`; on the workstation `sudo ./bin/devbox broker setup` once, then `broker key <slug>` per identity ([broker](#-github-app-token-broker)) — until then its agents can only read |
+| 4   | Log the agents in        | `/login` once in `omp` and once in `claude`, `codex login --device-auth` once — see [Agent logins](#-agent-logins)                                                                                                              |
 
 ---
 
@@ -152,7 +155,8 @@ checkout, since a project belongs to an owner rather than a repository. Everythi
 read-only token: an agent can look, but writes only where the App is installed.
 
 > [!CAUTION]
-> A failed App lookup or mint (broken `app.pem`, API outage) makes `gh` exit 1 rather than fall back to the PAT and act
+> A failed App lookup or mint (the token broker unreachable, a broken key, an API outage) makes `gh` exit 1 rather than
+> fall back to the PAT and act
 > as someone else. Failures are never cached; successful tokens are, for up to 30 minutes
 > ([Git Identities](git.md#devbox-git-credential)).
 
@@ -312,7 +316,104 @@ own LLM calls take their key from that project's `.env`, not from `secrets.env`.
 Agent `git` doesn't use `gh`'s path: the launchers' `agent.gitconfig` hands every HTTPS request to
 `devbox-git-credential`, which answers with the App token where the App is installed and the identity's PAT otherwise.
 The mechanism is in [Git Identities](git.md#-agent-sessions); the secrets it reads are the ones above — `GH_TOKEN_<SLUG>`
-from `secrets.env` and each identity's `app-id`/`app.pem` — on the laptop as well as the Devbox.
+from `secrets.env`, and the App keys: the [token broker's](#-github-app-token-broker) on the Devbox, each identity's
+`app-id`/`app.pem` on the laptop.
+
+---
+
+## 🏦 GitHub App token broker
+
+The App private keys never enter the Devbox. A small broker on the workstation holds them, encrypted with
+`systemd-creds`, and mints the same repository-scoped installation tokens the credential helper used to mint itself:
+`devbox-git-credential` in the container asks it over a unix socket, sending only the candidate identities and
+`owner/repo`. The laptop has no broker and keeps minting locally from each identity's `app` directory.
+
+### What it changes, and what it does not
+
+| Changes                                                                                                                                               | Does not change                                                                                                                                                                                                                       |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| No key to steal: nothing in the container can read it, so a compromise yields tokens that expire within the hour, not a key valid until you revoke it | **Live authority.** Anything running as uid/gid 1001 — every agent, a project container that bind-mounts the socket, dev's own processes on the host — can still ask for a token for any repository an App is installed on, as before |
+| Minting can be cut off on the host: `sudo systemctl stop devbox-broker.socket`, without touching the Devbox                                           | **Token scope.** Each token is still restricted to one repository, valid one hour, with the installation's whole permission set ([Each identity's App](#each-identitys-app))                                                          |
+| Every request is logged in the host's journal, which the Devbox cannot edit: `journalctl -t devbox-broker`                                            | **Attribution.** The log names the operation, repository, identity and outcome, plus the socket cookie and connection instance systemd provides — it cannot tell one agent from another, since they all run as the same uid           |
+
+### Setup
+
+Once, on the workstation, after [`docker setup`](docker.md) (it creates the `devbox` group the socket belongs to):
+
+```bash
+sudo ./bin/devbox broker setup                                 # packages, host key, apps.conf, units, smoke test
+ssh -t <workstation> 'cd ~/devbox && sudo ./bin/devbox broker key <slug>'   # per identity: paste the PEM
+./bin/devbox start                                             # once, so the devbox mounts /run/devbox-broker
+```
+
+`broker setup` builds `/etc/devbox-broker/apps.conf` — one `<slug> <app-id> <api-url>` line per identity with an App —
+from the registry (`identities.conf` and each `app-id`, read as `dev`), **shows it and asks before writing it**. Check
+every API URL there: it is where that App's signed JWT goes, and it was derived from `identities.conf`, which anything in
+the Devbox can edit. Once written, the broker reads only `apps.conf` and never the registry; a slug a request names that
+`apps.conf` lacks is ignored. After a registry change (a new identity, a different host), re-run `broker setup`; `devbox
+doctor host` reports when the two disagree, loudest on a differing API URL.
+
+`broker key <slug>` reads the PEM GitHub downloads, checks it with `openssl`, prints its `SHA256:` fingerprint — compare
+it with the one GitHub lists under the App's private keys — and encrypts it with `systemd-creds encrypt --with-key=auto`
+(sealed to the TPM2 as well as the host key where the TPM is usable) into `/etc/devbox-broker/keys/<slug>.cred`. The key
+arrives on stdin and is never written to `/home/dev` or the checkout. Over `ssh -t` it is pasted with echo off, since
+`sudo` needs the terminal for its password; `sudo ./bin/devbox broker key <slug> < key.pem` works where `sudo` asks
+nothing, with the file somewhere other than `/home/dev` (`$XDG_RUNTIME_DIR` is a private tmpfs).
+
+### What runs where
+
+| Piece                                               | Path                                                                          | Owner, mode             |
+| --------------------------------------------------- | ----------------------------------------------------------------------------- | ----------------------- |
+| Socket (`devbox-broker.socket`, `Accept=yes`)       | `/run/devbox-broker/broker.sock`, mounted read-only into the container        | `root:devbox` 0660      |
+| One instance per request (`devbox-broker@.service`) | `/usr/local/libexec/devbox-broker/devbox-broker`, from the checkout's `host/` | `root` 0755             |
+| Which Apps exist, their ids and API URLs            | `/etc/devbox-broker/apps.conf`                                                | `root` 0644             |
+| The keys, encrypted                                 | `/etc/devbox-broker/keys/<slug>.cred`                                         | `root` 0600             |
+| The instance's decrypted key, for its lifetime only | `$CREDENTIALS_DIRECTORY/<slug>.pem` (`LoadCredentialEncrypted=`)              | the instance's own user |
+
+Each request runs as a throwaway `DynamicUser` under strict sandboxing — `ProtectSystem=strict`, `ProtectHome=yes` (so
+not even `/home/dev` is visible), `PrivateTmp`, no capabilities, `@system-service` syscalls only, inet and unix sockets
+only — and is killed after 60 s. The protocol is one JSON line each way:
+
+```
+→ {"v":1,"op":"token","candidates":["work","personal"],"owner":"o","repo":"r"}
+← {"ok":true,"slug":"work","token":"ghs_…","expires_at":<epoch>}
+← {"ok":true,"none":true}       # no candidate's App is installed there → the client uses the PAT
+← {"ok":false,"error":"…"}      # anything else → the client fails closed
+```
+
+`op: explain` answers the identity and installation id without minting; `op: status` lists the configured identities,
+their App ids and API URLs, and whether a key is loaded for each — no secrets. Requests are capped at 4 KiB and 10 s, and
+`owner`/`repo` must follow GitHub's naming rules before they reach a URL. Tokens and JWTs are never logged.
+
+### Rotating an App key
+
+Rotation, not migration: a key that has sat on the bind mount must die, because `/home/dev` is backed up — moving the
+file leaves copies behind. A GitHub App can hold several private keys at once, so do this per identity without downtime,
+and give the laptop and the Devbox a key each so either can be revoked alone:
+
+1. **Generate** a new private key on GitHub: the App's settings → _General_ → _Private keys_ → _Generate a private key_.
+2. **Import** it on the workstation: `ssh -t <workstation> 'cd ~/devbox && sudo ./bin/devbox broker key <slug>'`, paste
+   the PEM, and compare the fingerprint it prints with GitHub's.
+3. **Verify** from the Devbox, in a clone the App is installed on:
+   `devbox-git-credential forget && devbox-git-credential explain <owner>/<repo>` prints `app:<slug>:<installation-id>`;
+   `devbox doctor host` passes.
+4. **Delete** the old key on GitHub (same page), then the `app.pem` still in the Devbox's `app` directory, if any — the
+   downloaded PEM too, once it is in 1Password.
+
+`bootstrap` and `devbox doctor host` keep reporting an `app.pem` left on the bind mount until step 4 is done.
+
+### Cutting it off
+
+`sudo systemctl stop devbox-broker.socket` stops all minting at once (`disable --now` to keep it off across reboots).
+Agent git over HTTPS and repository `gh` commands in the Devbox then fail closed with "the token broker's socket … is
+missing" — reads included, since the helper cannot tell "no App here" without asking — except for answers it still has
+cached (up to 30 minutes). `sudo rm /etc/devbox-broker/keys/<slug>.cred` followed by `sudo ./bin/devbox broker setup`
+drops one identity, whose agents fall back to the read-only PAT. Neither revokes a token already minted: those expire
+within the hour; suspending the App's installation stops them sooner.
+
+Possible later, not built: a per-identity owner/repository allowlist and a permission ceiling (the access-token
+request's `permissions`) as optional `apps.conf` fields. Without them the broker mints exactly what the helper minted
+before.
 
 ---
 
@@ -478,10 +579,30 @@ provider. Neither the Claude Code preset nor the Codex setup has such a setting.
 
 ### How do I rotate a leaked key?
 
-Revoke it at the source — GitHub's token settings for a PAT, a new `app.pem` from the App's settings,
-`gcloud iam service-accounts keys delete` for GCP, the provider's account page for an agent login, the server for an MCP
-token — then update `secrets.env`, the `app` directory or the project `.env`. An agent that already connected may hold
+Revoke it at the source — GitHub's token settings for a PAT, a new private key from the App's settings (then
+[Rotating an App key](#rotating-an-app-key)), `gcloud iam service-accounts keys delete` for GCP, the provider's account
+page for an agent login, the server for an MCP token — then update `secrets.env`, the broker or the laptop's `app`
+directory, or the project `.env`. An agent that already connected may hold
 the old MCP token until it restarts. There's no SSH keypair to rotate: identity is your laptop's key.
+
+### Does the token broker stop an agent from getting tokens?
+
+No. Any process running as uid/gid 1001 can ask it for a token for any repository an App is installed on, exactly as it
+could mint one before. What it removes is the key itself — which outlived any compromise until revoked — and it adds an
+off switch and a log on the host. See [What it changes, and what it does not](#what-it-changes-and-what-it-does-not).
+
+### Why not `ssh <workstation> 'sudo ./bin/devbox broker key <slug>' < key.pem`?
+
+`sudo` on the workstation asks for a password, and with stdin carrying the key it has no terminal to ask on — it refuses.
+With `ssh -t` it gets one, and `broker key` then reads the key from that same terminal: paste it, echo off, and it stops
+at the `-----END … PRIVATE KEY-----` line.
+
+### Why does agent git fail even for reads while the broker is down?
+
+The credential helper cannot tell "no App is installed here" — the one answer that falls back to the PAT — without asking
+the broker. Treating a missing broker as "no App" would quietly turn every agent into its read-only PAT, hiding the
+outage; so on the Devbox a broker that is missing, slow or answers garbage is an error. `./bin/devbox doctor host` names
+the cause.
 
 ### Are secrets visible to the workstation's host user?
 
