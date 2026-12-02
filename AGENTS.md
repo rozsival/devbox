@@ -431,7 +431,7 @@ docs.
     can stay unprivileged; renders `apps.conf` from the registry read **as `dev`** (`as_dev cat`, then the checkout's
     `devbox-identities` sourced with `HOME=/home/dev` - root never follows a bind-mount path) and shows the file or a
     diff and asks `[y/N]` on a terminal before writing it, since the API URL decides where a signed JWT goes and the
-    registry is agent-writable (a file naming no App needs no answer, so a first install proceeds before the registry
+    registry is agent-writable (only going from no App to no App needs no answer - emptying a file that names Apps asks - so a first install proceeds before the registry
     exists); installs the script and both units, restarting the socket when its unit changed; patches
     `DEVBOX_BROKER_SOCKET_DIR`; ends with a `status` round trip as `dev`. `devbox broker key <slug>` - needs `sudo`, a
     slug in `apps.conf` and the PEM on stdin: on a terminal read with echo off up to the `-----END ... PRIVATE KEY-----`

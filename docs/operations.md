@@ -236,4 +236,7 @@ failures appear there.
 
 `./bin/devbox deploy <new-workstation>`, then `./bin/devbox env` there, restore the data tarball (or start fresh,
 re-running the [manual checklist](secrets.md#-manual-checklist)), then `./bin/devbox start`. The SSH host key comes from
-the data dir, so a restore keeps the laptop's `known_hosts` valid.
+the data dir, so a restore keeps the laptop's `known_hosts` valid. The GitHub App keys do not move: they are sealed to
+the old host's `systemd-creds` key (and TPM2) and are in no tarball, so on the new one run `sudo ./bin/devbox docker
+setup` and `sudo ./bin/devbox broker setup`, then [import a new key](secrets.md#rotating-an-app-key) per identity with
+`broker key <slug>` — until then agent git there fails closed.
