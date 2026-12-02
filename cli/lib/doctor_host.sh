@@ -407,8 +407,101 @@ doctor_host() {
     fi
   fi
 
+  log_info 'GitHub App token broker'
+  doctor_broker
+
   log_info 'devbox command'
   devbox_command_checks
 
   finish_checks
+}
+
+# The token broker holds the App private keys on this host (host/devbox-broker,
+# cli/lib/broker_setup.sh). Unprivileged like the rest of this doctor: the units,
+# the script and apps.conf are world-readable and keys/ is world-listable, while
+# the registry and the bind mount are read through the container. What needs
+# root - the systemd-creds host key, each key decrypting - is
+# `sudo ./bin/devbox broker setup --check`'s, whose status round trip loads them.
+doctor_broker() {
+  local setup=' sudo ./bin/devbox broker setup'
+  if systemctl is-active --quiet "${BROKER_SOCKET_NAME}"; then
+    log_success "${BROKER_SOCKET_NAME} listening on ${BROKER_SOCKET}"
+  else
+    fail "${BROKER_SOCKET_NAME} is inactive - agents in the devbox get no App tokens and cannot push:${setup}"
+  fi
+  if ! cmp -s "${REPO_ROOT}/${BROKER_SOURCE_REL}" "${BROKER_SCRIPT}"; then
+    fail "${BROKER_SCRIPT} is missing or not this checkout's ${BROKER_SOURCE_REL}:${setup}"
+  elif [[ "$(cat "${BROKER_SOCKET_UNIT}" 2>/dev/null)" != "$(broker_socket_unit)" ]]; then
+    fail "${BROKER_SOCKET_UNIT} is missing or not the unit this checkout writes:${setup}"
+  elif [[ "$(cat "${BROKER_SERVICE_UNIT}" 2>/dev/null)" != "$(broker_service_unit)" ]]; then
+    fail "${BROKER_SERVICE_UNIT} is missing or not the unit this checkout writes for the keys in ${BROKER_KEYS}:${setup}"
+  else
+    log_success 'broker script and units match this checkout'
+  fi
+
+  # The registry's side, from inside the container: per identity naming an
+  # App, its app-id, the API its host implies, whether an app.pem is still on
+  # the bind mount, and the directory - last, so `read` keeps it whole.
+  local registry registry_ok='true'
+  # shellcheck disable=SC2016 # the body expands in the container
+  registry="$(compose exec -T "${SERVICE}" bash -c '
+    . "$HOME/.local/libexec/devbox-identities"
+    for slug in $(di_slugs); do
+      app="$(di_get "${slug}" app)"
+      [[ -n ${app} ]] || continue
+      id="$(tr -d "[:space:]" <"${app}/app-id" 2>/dev/null || true)"
+      pem=no
+      [[ -e ${app}/app.pem || -L ${app}/app.pem ]] && pem=yes
+      printf "%s %s %s %s %s\n" "${slug}" "${id:--}" "$(di_get "${slug}" api)" "${pem}" "${app}"
+    done
+  ' 2>/dev/null)" || registry_ok='false'
+
+  local conf_slugs=' ' slug id api pem app conf_id conf_api
+  if [[ ! -r "${BROKER_APPS}" ]]; then
+    fail "${BROKER_APPS} is missing:${setup}"
+  elif [[ "${registry_ok}" != 'true' ]]; then
+    fail 'could not read the identity registry inside the container to compare it with the broker'
+  else
+    while read -r slug id api pem app; do
+      [[ -n "${slug}" ]] || continue
+      conf_slugs+="${slug} "
+      read -r conf_id conf_api < <(awk -v s="${slug}" '$1 == s { print $2, $3; exit }' "${BROKER_APPS}") || true
+      if [[ "${id}" == - ]]; then
+        fail "[${slug}] has no ${app}/app-id, so the broker cannot be set up for its App - write the App's id there, then:${setup}"
+      elif [[ -z "${conf_id:-}" ]]; then
+        fail "[${slug}] names an App in the registry that ${BROKER_APPS} lacks:${setup}"
+      elif [[ "${conf_id}" != "${id}" ]]; then
+        fail "[${slug}] App id is ${id} in ${app}/app-id but ${conf_id} in ${BROKER_APPS} - fix whichever is wrong, then:${setup}"
+      elif [[ "${conf_api}" != "${api}" ]]; then
+        fail "[${slug}] API URL DIFFERS: the broker pins ${conf_api}, the registry now implies ${api}. The broker keeps sending this App's JWT to ${conf_api} only. If you changed the identity's host, confirm it with${setup}; if you did not, something in the devbox edited identities.conf"
+      else
+        log_success "[${slug}] App ${id} at ${api} agrees with the registry"
+      fi
+      if [[ "${pem}" == yes ]]; then
+        fail "[${slug}] ${app}/app.pem is still on the bind mount, readable by every agent - rotate the key (docs/secrets.md, \"Rotating an App key\"), then delete it there"
+      fi
+      conf_id='' conf_api=''
+    done <<<"${registry}"
+    while read -r slug; do
+      [[ "${conf_slugs}" == *" ${slug} "* ]] ||
+        log_warn "${BROKER_APPS} names [${slug}], which no registry identity has an App for -${setup} drops it"
+    done < <(awk '!/^[[:space:]]*(#|$)/ { print $1 }' "${BROKER_APPS}")
+  fi
+
+  # The round trip the credential helper makes, from where it makes it.
+  local status_reply key_line
+  # shellcheck disable=SC2016 # the body expands in the container
+  if ! status_reply="$(compose exec -T "${SERVICE}" bash -c \
+    '"$HOME/.local/libexec/devbox-agent/devbox-git-credential" status' 2>&1)"; then
+    fail "status round trip from the container failed: ${status_reply:-no output} - './bin/devbox start' if the mount is missing, else sudo ./bin/devbox broker setup --check"
+  elif ! command -v jq >/dev/null 2>&1; then
+    fail 'jq is missing on this host, so the broker status cannot be read'
+  else
+    log_success 'the container reaches the broker (status round trip)'
+    while read -r key_line; do
+      [[ -n "${key_line}" ]] || continue
+      fail "[${key_line}] the broker holds no key - its agents can only read: sudo ./bin/devbox broker key ${key_line} (paste the PEM)"
+    done < <(jq -r '.apps[]? | select(.key != true) | .slug' <<<"${status_reply}" 2>/dev/null || true)
+  fi
+  log_info "  root-only parts (systemd-creds host key, TPM2, each key decrypting): sudo ./bin/devbox broker setup --check"
 }
