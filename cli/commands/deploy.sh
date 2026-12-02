@@ -18,7 +18,9 @@ ssh "${host}" 'command -v rsync >/dev/null 2>&1' ||
 # formatter configs stay on the laptop, and a new dev file stays there by
 # default. --delete-excluded also removes anything outside the list left by an
 # older deploy; the protect rules keep the host's own state, which no deploy
-# ever writes.
+# ever writes. host/ is what runs on the workstation outside the container (the
+# token broker, installed root-owned by `broker setup`); it is a directory of its
+# own so the container's read-only mounts of container/ and home/ never carry it.
 filters=(
   --filter 'P /.env'
   --filter 'P /data/'
@@ -29,6 +31,7 @@ filters=(
   --include '/bin/***'
   --include '/container/***'
   --include '/home/***'
+  --include '/host/***'
   --include '/Dockerfile'
   --include '/docker-compose.yml'
   --include '/.env.example'

@@ -99,4 +99,13 @@ preflight() {
     log_warn "No project Docker daemon at ${socket_dir}/docker.sock - 'docker' inside the devbox will not work."
     log_warn 'Provision it with: sudo ./bin/devbox docker setup'
   fi
+
+  # The same for the token broker: without it agents still read through the
+  # PATs, but every App token request fails closed.
+  socket_dir="$(env_get DEVBOX_BROKER_SOCKET_DIR)"
+  socket_dir="${socket_dir:-/run/devbox-broker}"
+  if [[ ! -S "${socket_dir}/broker.sock" ]]; then
+    log_warn "No GitHub App token broker at ${socket_dir}/broker.sock - agents in the devbox cannot push or open pull requests."
+    log_warn 'Provision it with: sudo ./bin/devbox broker setup'
+  fi
 }
