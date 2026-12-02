@@ -111,6 +111,51 @@ commands:
           - sudo ./bin/devbox docker setup
           - sudo ./bin/devbox docker setup --check
 
+  - name: broker
+    group: Workstation
+    help: The GitHub App token broker that holds the App private keys outside the devbox
+    expose: always
+    commands:
+      - name: setup
+        help: |-
+          Install the GitHub App token broker on this workstation (needs sudo)
+
+          - installs libtss2-rc0t64 (TPM2 sealing) and socat (the smoke test)
+          - creates the systemd-creds host key if there is none
+          - builds /etc/devbox-broker/apps.conf (slug, App id, API URL) from the
+            devbox's registry, read as dev, and asks before writing it
+          - installs host/devbox-broker to /usr/local/libexec/devbox-broker
+          - writes and enables devbox-broker.socket (/run/devbox-broker/broker.sock,
+            root:devbox 0660) and devbox-broker@.service
+          - asks the socket for its status as dev
+
+          Run 'docker setup' first; finish with 'broker key' per identity and
+          './bin/devbox start' as your own user.
+        filters: [host]
+        flags:
+          - long: --check
+            help: Report what is missing or stale and change nothing
+        examples:
+          - sudo ./bin/devbox broker setup
+          - sudo ./bin/devbox broker setup --check
+
+      - name: key
+        help: |-
+          Import one identity's GitHub App private key into the broker (needs sudo)
+
+          Reads the PEM from stdin - pasted with echo off when stdin is a terminal,
+          ending at the -----END line - checks it with openssl, encrypts it with
+          systemd-creds into /etc/devbox-broker/keys/<slug>.cred and points
+          devbox-broker@.service at it. The key never touches /home/dev.
+        filters: [host]
+        args:
+          - name: slug
+            required: true
+            help: The identity the key belongs to, as apps.conf names it
+        examples:
+          - ssh -t <workstation> 'cd ~/devbox && sudo ./bin/devbox broker key personal'
+          - sudo ./bin/devbox broker key personal < /run/user/1000/new.pem
+
   # -- Laptop -------------------------------------------------------------------
   - name: deploy
     group: Laptop
