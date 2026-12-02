@@ -340,7 +340,7 @@ if ${identities_ok}; then
   broker_error_file="$(mktemp)"
   if ! broker_status="$(timeout 15 bash "${TEMPLATE_DIR}/.local/libexec/devbox-agent/devbox-git-credential" status 2>"${broker_error_file}")"; then
     broker_status=''
-    register_action "The GitHub App token broker did not answer ($(head -c 300 "${broker_error_file}" | tr '\n' ' ')) - on the workstation: sudo ./bin/devbox broker setup, then ./bin/devbox start; until then agents can read but not push"
+    register_action "The GitHub App token broker did not answer ($(head -c 300 "${broker_error_file}" | tr '\n' ' ')) - on the workstation: sudo ./bin/devbox broker setup, then ./bin/devbox start; until then agent git over HTTPS fails closed"
   fi
   rm -f "${broker_error_file}"
   for slug in ${slugs}; do

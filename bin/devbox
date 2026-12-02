@@ -1498,12 +1498,12 @@ preflight() {
     log_warn 'Provision it with: sudo ./bin/devbox docker setup'
   fi
 
-  # The same for the token broker: without it agents still read through the
-  # PATs, but every App token request fails closed.
+  # The same for the token broker: without it every agent git request over
+  # HTTPS fails closed, since the helper cannot tell "no App" without asking.
   socket_dir="$(env_get DEVBOX_BROKER_SOCKET_DIR)"
   socket_dir="${socket_dir:-/run/devbox-broker}"
   if [[ ! -S "${socket_dir}/broker.sock" ]]; then
-    log_warn "No GitHub App token broker at ${socket_dir}/broker.sock - agents in the devbox cannot push or open pull requests."
+    log_warn "No GitHub App token broker at ${socket_dir}/broker.sock - agent git and gh in the devbox fail closed."
     log_warn 'Provision it with: sudo ./bin/devbox broker setup'
   fi
 }
@@ -2957,7 +2957,7 @@ doctor_broker() {
   if systemctl is-active --quiet "${BROKER_SOCKET_NAME}"; then
     log_success "${BROKER_SOCKET_NAME} listening on ${BROKER_SOCKET}"
   else
-    fail "${BROKER_SOCKET_NAME} is inactive - agents in the devbox get no App tokens and cannot push:${setup}"
+    fail "${BROKER_SOCKET_NAME} is inactive - agent git and gh in the devbox fail closed:${setup}"
   fi
   if ! cmp -s "${REPO_ROOT}/${BROKER_SOURCE_REL}" "${BROKER_SCRIPT}"; then
     fail "${BROKER_SCRIPT} is missing or not this checkout's ${BROKER_SOURCE_REL}:${setup}"

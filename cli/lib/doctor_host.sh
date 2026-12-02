@@ -427,7 +427,7 @@ doctor_broker() {
   if systemctl is-active --quiet "${BROKER_SOCKET_NAME}"; then
     log_success "${BROKER_SOCKET_NAME} listening on ${BROKER_SOCKET}"
   else
-    fail "${BROKER_SOCKET_NAME} is inactive - agents in the devbox get no App tokens and cannot push:${setup}"
+    fail "${BROKER_SOCKET_NAME} is inactive - agent git and gh in the devbox fail closed:${setup}"
   fi
   if ! cmp -s "${REPO_ROOT}/${BROKER_SOURCE_REL}" "${BROKER_SCRIPT}"; then
     fail "${BROKER_SCRIPT} is missing or not this checkout's ${BROKER_SOURCE_REL}:${setup}"
