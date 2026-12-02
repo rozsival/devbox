@@ -1,6 +1,6 @@
 ---
 name: devbox-setup
-description: Sets up the Devbox end to end - the dedicated laptop SSH key, the two ~/.ssh/config host blocks, the first deploy and .env on the workstation, connecting Moshi, and the in-container manual steps (filling ~/.config/devbox/identities.conf, one GH_TOKEN_<SLUG> per identity in secrets.env, GitHub App credentials per identity). Use this whenever someone is installing or re-installing the Devbox, onboarding a new laptop, says they cannot connect, gets "Too many authentication failures", "Permission denied (publickey)", or an empty BIND_ADDR preflight failure, or asks which manual steps are still outstanding.
+description: Sets up the Devbox end to end - the dedicated laptop SSH key, the two ~/.ssh/config host blocks, the first deploy and .env on the workstation, connecting Moshi, and the in-container manual steps (filling ~/.config/devbox/identities.conf, one GH_TOKEN_<SLUG> per identity in secrets.env, each GitHub App's app-id, and its private key imported into the workstation's token broker with sudo ./bin/devbox broker setup and broker key). Use this whenever someone is installing or re-installing the Devbox, onboarding a new laptop, says they cannot connect, gets "Too many authentication failures", "Permission denied (publickey)", or an empty BIND_ADDR preflight failure, or asks which manual steps are still outstanding.
 ---
 
 # Devbox setup
@@ -108,6 +108,21 @@ Two caveats (`docs/docker.md`):
 - **`DEVBOX_DATA_DIR` must end up as `/home/dev`.** The daemon resolves a project's bind mounts as host
   paths - both sides must agree, or every relative mount silently resolves to an empty directory.
 
+Then install the GitHub App token broker, in the same interactive shell:
+
+```bash
+cd ~/devbox && sudo ./bin/devbox broker setup
+```
+
+It keeps the App private keys on the workstation - encrypted with `systemd-creds` under `/etc/devbox-broker`, never on
+the bind mount - and mints the per-repository tokens the Devbox's credential helper asks for over
+`/run/devbox-broker/broker.sock`, mounted read-only into the container. Installs `libtss2-rc0t64` and `socat`,
+creates the `systemd-creds` host key, renders `apps.conf` (`<slug> <app-id> <api-url>`) from the registry - read as
+`dev` - and asks before writing it, installs `host/devbox-broker` and its two units, then asks the socket for its
+status as `dev`. On a first install the registry is still empty, so it starts with no Apps: re-run it after phase 5's
+step 4. It moves custody, not authority - anything running as uid 1001 can still ask for a token for any repository an
+App is installed on (`docs/secrets.md#-github-app-token-broker`).
+
 Then start the container:
 
 ```bash
@@ -168,11 +183,16 @@ register on GitHub - already your normal, registered laptop keys.
    interactive or not. Never put one project's secrets here; those go in that project's `.env`. `claude-launcher`
    unsets `ANTHROPIC_API_KEY` so Claude Code stays on its `/login` subscription; `codex-launcher` likewise unsets
    `OPENAI_API_KEY` and `CODEX_API_KEY` so Codex stays on its ChatGPT sign-in.
-4. Place each identity's GitHub App credentials in _that identity's own_ `app` directory from
-   `identities.conf` (`app-id`, `app.pem`, mode 600) - every identity has one, the personal account
-   included. Bootstrap creates the directory, never fetches secrets; once present, the credential helper
-   mints a repo-scoped installation token for that identity's agent git, and agent `gh` on that repo (PRs,
-   issues) uses it too. Without it, or on a repo the App is not installed on, agents can only read.
+4. Set up each identity's GitHub App - every identity has one, the personal account included. In the Devbox,
+   write the App's id to _that identity's own_ `app` directory from `identities.conf`: `printf '%s' '<app-id>' >
+<app>/app-id`. The private key never goes into the container: on the workstation, re-run
+   `sudo ./bin/devbox broker setup` (it reads each `app-id` and asks you to confirm `apps.conf`), then per identity
+   `ssh -t <workstation> 'cd ~/devbox && sudo ./bin/devbox broker key <slug>'` and paste the PEM (input hidden,
+   ends at the `-----END` line; piping it in cannot work, `sudo` needs the terminal). From then on the credential
+   helper gets a repo-scoped installation token from the broker for that identity's agent git, and agent `gh` on
+   that repo (PRs, issues) uses it too. Without it, or on a repo the App is not installed on, agents can only read.
+   An `app.pem` from before the broker is a key every agent could read: rotate it (a new key on GitHub, `broker key`, verify,
+   then delete the old key on GitHub and the file; `docs/secrets.md#rotating-an-app-key`).
 5. Log Claude Code in once (bootstrap installed it): `ssh -t devbox claude`, then `/login`, open the URL on
    the laptop, paste the code back. Lands in `~/.claude/.credentials.json`; survives rebuilds.
 6. Log Codex in once (bootstrap installed it, and lists this step while `~/.codex/auth.json` is missing): allow device
@@ -206,15 +226,16 @@ idempotent; details: `docs/toolchain.md#-agent-skills-and-browser-automation`.
 
 ## When setup does not work
 
-| Symptom                                 | Cause and fix                                                                                                     |
-| --------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `start` aborts on empty `BIND_ADDR`     | Preflight by design - Tailscale up, then `env`                                                                    |
-| `Too many authentication failures`      | `IdentitiesOnly yes` missing from that `Host` block (which names exactly one key: `devbox.pub` / `id_<slug>.pub`) |
-| `Permission denied (publickey)`         | Key not in `DEVBOX_EXTRA_AUTHORIZED_KEYS`; restart (never register `devbox.pub` on GitHub)                        |
-| `Host key verification failed`          | Data dir was wiped; `ssh-keygen -R '[<workstation>]:2223'`                                                        |
-| `Permission denied` writing `/home/dev` | `${DEVBOX_DATA_DIR}` not owned by `HOST_UID:HOST_GID`                                                             |
-| SSH itself is the broken thing          | `./bin/devbox shell` on host bypasses container's sshd                                                            |
-| `git push` hangs on a host-key prompt   | Key seeding failed; `ssh-keyscan github.com >> ~/.ssh/known_hosts`                                                |
+| Symptom                                  | Cause and fix                                                                                                     |
+| ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `start` aborts on empty `BIND_ADDR`      | Preflight by design - Tailscale up, then `env`                                                                    |
+| `Too many authentication failures`       | `IdentitiesOnly yes` missing from that `Host` block (which names exactly one key: `devbox.pub` / `id_<slug>.pub`) |
+| `Permission denied (publickey)`          | Key not in `DEVBOX_EXTRA_AUTHORIZED_KEYS`; restart (never register `devbox.pub` on GitHub)                        |
+| `Host key verification failed`           | Data dir was wiped; `ssh-keygen -R '[<workstation>]:2223'`                                                        |
+| `Permission denied` writing `/home/dev`  | `${DEVBOX_DATA_DIR}` not owned by `HOST_UID:HOST_GID`                                                             |
+| SSH itself is the broken thing           | `./bin/devbox shell` on host bypasses container's sshd                                                            |
+| `git push` hangs on a host-key prompt    | Key seeding failed; `ssh-keyscan github.com >> ~/.ssh/known_hosts`                                                |
+| `the token broker's socket … is missing` | Broker not installed or container predates the mount: `sudo ./bin/devbox broker setup`, then `./bin/devbox start` |
 
 `authorized_keys` is rebuilt on every container start from `https://github.com/<DEVBOX_GITHUB_USER>.keys` plus
 `DEVBOX_EXTRA_AUTHORIZED_KEYS`, so key changes take a restart, not a manual edit.

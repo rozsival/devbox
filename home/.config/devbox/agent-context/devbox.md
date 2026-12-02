@@ -24,7 +24,8 @@ launcher. If it is empty, git and `gh` are not fenced: stop and tell the user be
   here. Commits use the bot author and are unsigned. Never run `gh auth login`, and don't change the git identity.
   Run git and `gh` from the shell tool: on a 403 "Resource not accessible by personal access token" or "Could not
   resolve to a Repository", first suspect a call outside the fence; `devbox-git-credential explain <owner>/<repo>` tells
-  which (the `devbox-runtime` skill).
+  which (the `devbox-runtime` skill). The App tokens come from a token broker on the workstation, so there is no App
+  key here either; an error naming the token broker is a host-side problem for the user to fix, not one to work around.
 - **Secrets:** there is no 1Password (`op`) and no `gcloud`. A file that a vault renders (such as `.env.local` from
   `op inject`) has to be generated on the laptop and copied in: ask the user.
 
