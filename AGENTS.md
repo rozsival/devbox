@@ -80,7 +80,7 @@ docs.
   - `docs/cli.md` - the `bin/devbox` reference (cheat sheet, workstation, laptop and `doctor` commands),
     `devbox-identities`, and the maintainer workflow for editing the CLI
   - `docs/networking.md` - exposure model, why UFW cannot block a published port, tunnels
-  - `docs/docker.md` - the rootless project daemon, path identity, reaching services, `devbox-ports`
+  - `docs/docker.md` - the rootless project daemon, path identity, reaching services, `devbox-ports`, ports per worktree
   - `docs/operations.md` - redeploy, persistence, backup, health, troubleshooting
   - `docs/security.md` - boundaries, trust assumptions, deliberate limits
   - `docs/development.md` - toolchain, rules, shipping a change, agent assets
@@ -113,10 +113,12 @@ docs.
   mounts the token broker's socket directory read-only (`RemoveOnStop` recreates the socket, so again the directory);
   a container created before the mount needs one `start`
 - `container/entrypoint.sh` - PID 1 as `dev`: home skeleton, host key, `authorized_keys`, bootstrap, the
-  project-port mirror, the `moshi-hook` daemon, then `exec sshd`. The order is load-bearing; the mirror
+  project-port watcher, the `moshi-hook` daemon, then `exec sshd`. The order is load-bearing; the watcher
   comes last of the setup steps because forwards live in this container's netns and are lost on every
   recreate, and both it and the hook daemon are best-effort because neither an unreachable project daemon
-  nor a missing hook daemon may cost SSH access. `moshi-hook serve` is backgrounded rather than supervised
+  nor a missing hook daemon may cost SSH access. The watcher starts with `devbox-ports watch --detach`
+  (its own session, re-parented to tini) and no synchronous sync, so no docker call can delay sshd.
+  `moshi-hook serve` is backgrounded rather than supervised
   because there is no systemd here: it becomes a child of `sshd` and is reaped by tini
 - `container/bootstrap.sh` - idempotent user setup, sixteen individually-guarded sections: 1 the agents (OMP
   straight from its latest GitHub release, checked against GitHub's asset digest before it is renamed into
@@ -319,7 +321,14 @@ docs.
   edit it), never authority: anything running as uid 1001 can still mint for any repository an App is installed on
   (`docs/secrets.md`, `docs/security.md`). bash >= 4 (associative arrays): host-only
 - `container/devbox-ports` - symlinked to `/usr/local/bin` by the `Dockerfile`, so a host edit is live
-  without a rebuild; mirrors published project ports onto the container's own `127.0.0.1`
+  without a rebuild; mirrors published project ports onto the container's own `127.0.0.1` (and `[::1]` where
+  it exists, best-effort). `watch` follows the daemon's container `start`/`die` events and syncs, debounced,
+  reconnecting with backoff; one per container (`flock` in `/tmp/devbox-ports`), plus a sync lock so a manual
+  run and the watcher never start two `socat`s for one port. A sync prunes forwards whose port nothing publishes,
+  but only after a complete `docker ps` + `docker inspect` - a failed listing adds and never prunes - and kills
+  only a pid still running the `socat` for that port; every child closes the lock fds, or a SIGKILLed watcher's
+  `socat`s would hold its lock forever. `stop` stops the watcher too; `status` is read-only and its
+  `watcher running` line is what `doctor host` greps for (a warning when absent)
 - `container/agent-context` - `apply|check devbox|laptop <template-dir>`, run
   in place (never installed) by bootstrap, `devbox agent install` and both doctors:
   tells every agent session which machine it runs on.

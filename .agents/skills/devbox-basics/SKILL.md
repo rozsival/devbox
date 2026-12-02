@@ -151,7 +151,7 @@ Answer from these files, not memory - each ends with an FAQ of real failures.
 | Every `bin/devbox` command (workstation + laptop)    | `docs/cli.md`          |
 | Exposure model, why UFW cannot help                  | `docs/networking.md`   |
 | Redeploy, restart, backup, `doctor`, troubleshooting | `docs/operations.md`   |
-| Project containers, path identity, `devbox-ports`    | `docs/docker.md`       |
+| Containers, path identity, `devbox-ports`, worktrees | `docs/docker.md`       |
 | Boundaries; what an escaped agent reaches            | `docs/security.md`     |
 | Rules, regenerating the CLI, agent assets            | `docs/development.md`  |
 | Conventions for this repo                            | `AGENTS.md`            |

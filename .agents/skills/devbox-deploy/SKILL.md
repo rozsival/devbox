@@ -50,6 +50,7 @@ local Docker daemon, and `deploy`/`sync`/`agent install` only on the laptop. Fro
 | `container/*`, `home/*`                                                           | `start`                                                  | In build context, recreate                                                                                                                                                      |
 | `home/.codex/rules/devbox.rules` (the Codex guardrail)                            | `start` or `bootstrap`                                   | Bootstrap rewrites it on every run (no `sync codex`); on the laptop `./bin/devbox agent install` does                                                                           |
 | `container/codex-config.toml` (`/etc/codex/config.toml`: Codex's Devbox sandbox)  | `start`; `rebuild` once for the link                     | Edits are live, since the symlink points into the `:ro` `container/` mount; the `Dockerfile` creates the link, so an image from before it needs one rebuild (`doctor` flags it) |
+| `container/devbox-ports` (the project-port mirror and its watcher)                | nothing, or `start`                                      | Live through the `/usr/local/bin` symlink; a running watcher keeps the old code until `devbox-ports stop && devbox-ports watch --detach` in the container, or the next `start`  |
 | Re-apply user setup only                                                          | `bootstrap`                                              | No restart, no lost panes                                                                                                                                                       |
 | `bin/devbox` (regenerated from `cli/`)                                            | nothing                                                  | Read at invocation, on host                                                                                                                                                     |
 | `container/skills.sh`                                                             | `start`, then `./bin/devbox skills`                      | Only run on demand                                                                                                                                                              |
@@ -145,7 +146,8 @@ as `dev`, eighteen toolchain probes (Codex's included), real exit codes, the age
 `omp` and `codex` each
 resolving through a symlink to their launcher, not a file an update replaced), Codex's rules file matching the repo's
 (else run `bootstrap`) and `/etc/codex/config.toml` present (else `rebuild`), `moshi-hook` running (unpaired warns,
-stopped fails - `./bin/devbox hook` restarts it), project Docker daemon reachable and rootless, `host.docker.internal`
+stopped fails - `./bin/devbox hook` restarts it), project Docker daemon reachable and rootless, the `devbox-ports`
+watcher running (warns otherwise: `devbox-ports watch --detach` in the container), `host.docker.internal`
 resolving to publish address, `devbox-docker-firewall` active with the ruleset and unit this checkout writes, the
 daemon's user manager reading root-owned `/etc/devbox-docker` (drop-in current, manager started after it), and the
 host's sshd effectively denying `dev` (each stale after a deploy that changed it, until
