@@ -28,7 +28,7 @@
 ssh devbox                           # shell in the container
 ssh -A devbox                        # + push, pull, sign as yourself (forwards the 1Password agent)
 ssh -N -L 5173:localhost:5173 devbox # reach a dev server
-ssh devbox 'cd projects/app && docker compose up -d && devbox-ports'  # project containers on localhost
+ssh devbox 'cd projects/app && docker compose up -d'  # project containers, mirrored onto localhost
 ssh <workstation> 'cd ~/devbox && ./bin/devbox doctor'
 ssh <workstation> 'cd ~/devbox && ./bin/devbox sessions'   # who is connected (a recreate kills them)
 ssh -t <workstation> 'cd ~/devbox && sudo ./bin/devbox broker key <slug>'   # import an App key (paste it)
