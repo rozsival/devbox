@@ -42,8 +42,14 @@ The laptop's `~/projects` and the Devbox's `/home/dev/projects` are different tr
   `/tmp`, `/opt` or anywhere outside `/home/dev` silently resolve to the host's own directories.
 - Files a container writes as its own unprivileged user (postgres as uid 999) come out owned by a subordinate uid that
   `dev` can't read. Prefer named volumes for database data.
-- **Reaching a published port:** from this shell, use `host.docker.internal:<port>`, or run `devbox-ports` once per new
-  service to mirror every published port onto `localhost:<port>` (`devbox-ports status`, `devbox-ports stop`).
+- **Reaching a published port:** from this shell, `localhost:<port>` works a couple of seconds after the container
+  starts: a watcher mirrors every published port there (`devbox-ports status` lists them and says whether it runs;
+  `devbox-ports watch --detach` restarts it). `host.docker.internal:<port>` works at once. In a test, read the port
+  from `docker compose port <service> <port>` and connect to the address it prints.
+- **Several worktrees or projects:** ports belong to the worktree. Where the project's worktrunk `pre-start` hook writes
+  `.env.worktree` (`COMPOSE_PROJECT_NAME` and hashed ports), read the ports from it rather than assuming `5432`, and pass
+  it to compose (`--env-file .env --env-file .env.worktree`). A port that collides fails loudly: stop the other stack or
+  tell the user, never pick another port yourself.
 - **`127.0.0.1:<port>:<port>` in a compose file** binds the host's loopback, which nothing here can reach. Make the
   address a variable (`${DOCKER_BIND_IP:-127.0.0.1}`) and set `DOCKER_BIND_IP=172.17.0.1` in the project's Devbox
   `.env`; laptops leave it unset.
