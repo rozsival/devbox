@@ -16,7 +16,7 @@ launcher. If it is empty, git and `gh` are not fenced: stop and tell the user be
   machine: its paths don't exist here.
 - **Docker:** `docker` talks to a separate rootless daemon. Bind-mount sources must be under `/home/dev`. A port
   published as `127.0.0.1:…` is unreachable; publish on the default address, then reach it at
-  `host.docker.internal:<port>`, or run `devbox-ports` to mirror it onto `localhost`.
+  `host.docker.internal:<port>`, or on `localhost`, where a watcher mirrors it within seconds (`devbox-ports status`).
 - **Ports for the user:** dev servers stay inside the container. Tell the user the tunnel to run on their laptop:
   `ssh -N -L <port>:localhost:<port> devbox`.
 - **Git and GitHub:** git runs over HTTPS with per-repo GitHub App tokens. Remotes may stay SSH URLs, because the agent
