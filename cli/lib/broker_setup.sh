@@ -200,7 +200,7 @@ HEAD
 broker_step_packages() {
   local missing=() pkg
   for pkg in libtss2-rc0t64 socat jq openssl curl; do
-    dpkg-query -W -f='${Status}' "${pkg}" 2>/dev/null | grep -q 'ok installed' || missing+=("${pkg}")
+    grep -q 'ok installed' < <(dpkg-query -W -f='${Status}' "${pkg}" 2>/dev/null) || missing+=("${pkg}")
   done
   if ((${#missing[@]} == 0)); then
     log_success 'packages present: libtss2-rc0t64 socat jq openssl curl'

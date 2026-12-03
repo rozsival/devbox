@@ -1049,7 +1049,7 @@ HEAD
 broker_step_packages() {
   local missing=() pkg
   for pkg in libtss2-rc0t64 socat jq openssl curl; do
-    dpkg-query -W -f='${Status}' "${pkg}" 2>/dev/null | grep -q 'ok installed' || missing+=("${pkg}")
+    grep -q 'ok installed' < <(dpkg-query -W -f='${Status}' "${pkg}" 2>/dev/null) || missing+=("${pkg}")
   done
   if ((${#missing[@]} == 0)); then
     log_success 'packages present: libtss2-rc0t64 socat jq openssl curl'
@@ -1671,7 +1671,7 @@ step_packages() {
   local missing=()
   local pkg
   for pkg in uidmap slirp4netns; do
-    dpkg-query -W -f='${Status}' "${pkg}" 2>/dev/null | grep -q 'ok installed' || missing+=("${pkg}")
+    grep -q 'ok installed' < <(dpkg-query -W -f='${Status}' "${pkg}" 2>/dev/null) || missing+=("${pkg}")
   done
   if ((${#missing[@]} == 0)); then
     log_success "packages present: uidmap slirp4netns"
@@ -2363,7 +2363,7 @@ step_socket_dir() {
 # Runs under dev's user manager, which step_manager has already pointed at
 # ${MANAGER_DIR}; this step makes sure that manager is running and reads it.
 step_daemon() {
-  if loginctl show-user "${DEV_USER}" -p Linger --value 2>/dev/null | grep -qx yes; then
+  if grep -qx yes < <(loginctl show-user "${DEV_USER}" -p Linger --value 2>/dev/null); then
     log_success "linger enabled for ${DEV_USER}"
   elif [[ "${CHECK_ONLY}" == 'true' ]]; then
     fail "linger disabled for ${DEV_USER} - the daemon would stop on logout"
@@ -3123,7 +3123,7 @@ doctor_laptop() {
   private_on_disk=()
   for f in "${SSH_DIR}"/*; do
     [[ -f ${f} ]] || continue
-    if head -c 40 "${f}" 2>/dev/null | grep -q 'PRIVATE KEY'; then
+    if grep -q 'PRIVATE KEY' < <(head -c 40 "${f}" 2>/dev/null); then
       private_on_disk+=("${f##*/}")
     fi
   done
@@ -3462,7 +3462,7 @@ doctor_laptop() {
   # The tokens the helper mints are used with username x-access-token; if one is
   # in the macOS keychain, a system credential helper ran ahead of ours in an
   # agent session and stored it. Your own gh login uses your handle, never this.
-  if printf 'protocol=https\nhost=github.com\nusername=x-access-token\n\n' | git credential-osxkeychain get 2>/dev/null | grep -q '^password='; then
+  if grep -q '^password=' < <(printf 'protocol=https\nhost=github.com\nusername=x-access-token\n\n' | git credential-osxkeychain get 2>/dev/null); then
     fail 'the keychain holds an agent token for github.com (username x-access-token): a system credential helper ran ahead of devbox-git-credential - erase it with git credential-osxkeychain erase and check git config --show-origin --get-all credential.helper'
   else
     log_success 'no agent token in the macOS keychain'
