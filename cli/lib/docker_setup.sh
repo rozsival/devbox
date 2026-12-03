@@ -68,7 +68,7 @@ step_packages() {
   local missing=()
   local pkg
   for pkg in uidmap slirp4netns; do
-    dpkg-query -W -f='${Status}' "${pkg}" 2>/dev/null | grep -q 'ok installed' || missing+=("${pkg}")
+    grep -q 'ok installed' < <(dpkg-query -W -f='${Status}' "${pkg}" 2>/dev/null) || missing+=("${pkg}")
   done
   if ((${#missing[@]} == 0)); then
     log_success "packages present: uidmap slirp4netns"
@@ -760,7 +760,7 @@ step_socket_dir() {
 # Runs under dev's user manager, which step_manager has already pointed at
 # ${MANAGER_DIR}; this step makes sure that manager is running and reads it.
 step_daemon() {
-  if loginctl show-user "${DEV_USER}" -p Linger --value 2>/dev/null | grep -qx yes; then
+  if grep -qx yes < <(loginctl show-user "${DEV_USER}" -p Linger --value 2>/dev/null); then
     log_success "linger enabled for ${DEV_USER}"
   elif [[ "${CHECK_ONLY}" == 'true' ]]; then
     fail "linger disabled for ${DEV_USER} - the daemon would stop on logout"

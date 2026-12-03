@@ -129,7 +129,7 @@ event() {
     git -C "${repo}" show-ref --verify --quiet "refs/heads/${branch}" || exit 0
     default="$(wt -C "${repo}" config state default-branch get)" || exit 0
     [[ ${branch} != "${default}" ]] || exit 0
-    ! git -C "${repo}" worktree list --porcelain | grep -qxF "branch refs/heads/${branch}" || exit 0
+    ! grep -qxF "branch refs/heads/${branch}" < <(git -C "${repo}" worktree list --porcelain) || exit 0
     exec wt -C "${repo}" remove --foreground --no-hooks "${branch}" </dev/null
     ;;
   *)

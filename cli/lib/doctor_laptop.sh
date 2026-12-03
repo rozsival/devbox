@@ -58,7 +58,7 @@ doctor_laptop() {
   private_on_disk=()
   for f in "${SSH_DIR}"/*; do
     [[ -f ${f} ]] || continue
-    if head -c 40 "${f}" 2>/dev/null | grep -q 'PRIVATE KEY'; then
+    if grep -q 'PRIVATE KEY' < <(head -c 40 "${f}" 2>/dev/null); then
       private_on_disk+=("${f##*/}")
     fi
   done
@@ -397,7 +397,7 @@ doctor_laptop() {
   # The tokens the helper mints are used with username x-access-token; if one is
   # in the macOS keychain, a system credential helper ran ahead of ours in an
   # agent session and stored it. Your own gh login uses your handle, never this.
-  if printf 'protocol=https\nhost=github.com\nusername=x-access-token\n\n' | git credential-osxkeychain get 2>/dev/null | grep -q '^password='; then
+  if grep -q '^password=' < <(printf 'protocol=https\nhost=github.com\nusername=x-access-token\n\n' | git credential-osxkeychain get 2>/dev/null); then
     fail 'the keychain holds an agent token for github.com (username x-access-token): a system credential helper ran ahead of devbox-git-credential - erase it with git credential-osxkeychain erase and check git config --show-origin --get-all credential.helper'
   else
     log_success 'no agent token in the macOS keychain'

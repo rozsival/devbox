@@ -382,7 +382,7 @@ di_check() {
       [[ ${slug} < ${other} ]] || continue
       for org in ${orgs}; do
         # GitHub owner names are case-insensitive, so ApiTree and apitree clash.
-        if di_get "${other}" orgs | grep -qix -- "${org}"; then
+        if grep -qix -- "${org}" < <(di_get "${other}" orgs); then
           report "[${slug}] and [${other}] both claim the org ${org}"
         fi
       done
