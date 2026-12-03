@@ -284,7 +284,12 @@ api POST "${app_api[${slug}]}/app/installations/${installation}/access_tokens" "
 [[ ${http_code} == 201 ]] ||
   fail "minting an installation token for ${repo} as ${slug} failed with HTTP ${http_code}: $(github_message)"
 token="$(jq -r '.token // empty' <<<"${body}" 2>/dev/null)" || token=''
-[[ ${token} =~ ^[A-Za-z0-9_]+$ ]] || fail "minting an installation token for ${repo} as ${slug} returned no token"
+# Installation tokens are `ghs_` plus a JWT-like body these days (about 390
+# characters, with `.` and `-`), so only the characters are checked, never a
+# length or shape: what goes on the line is the client's to reject.
+[[ -n ${token} ]] || fail "minting an installation token for ${repo} as ${slug} returned no token"
+[[ ${token} =~ ^[A-Za-z0-9_.-]+$ ]] ||
+  fail "minting an installation token for ${repo} as ${slug} returned a token with unexpected characters"
 expires="$(jq -r '.expires_at // empty | fromdateiso8601? // empty' <<<"${body}" 2>/dev/null)" || expires=''
 [[ ${expires} =~ ^[0-9]+$ ]] || expires=$(($(date +%s) + 3600))
 reply token "$(jq -cn --arg slug "${slug}" --arg token "${token}" --argjson expires "${expires}" \
