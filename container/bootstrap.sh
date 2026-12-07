@@ -19,22 +19,20 @@ export PATH="${HOME_DIR}/.local/libexec/devbox-agent:${HOME_DIR}/.local/bin:${PA
 declare -a ACTIONS=()
 register_action() { ACTIONS+=("$1"); }
 
-# -- 1. Agents: OMP, Claude Code and Codex ------------------------------------
-# Deliberately not in the image: all three install to ~/.local/bin on the bind
+# -- 1. Agents: OMP and Claude Code -------------------------------------------
+# Deliberately not in the image: both install to ~/.local/bin on the bind
 # mount (Claude's native installer keeps ~/.local/bin/claude as a symlink into
-# ~/.local/share/claude/versions, Codex's ~/.local/bin/codex into
-# ~/.codex/packages/standalone), so `omp update`, `codex update` and Claude's
-# own auto-update work without an image rebuild - which is also why none has an
+# ~/.local/share/claude/versions), so `omp update` and Claude's own
+# auto-update work without an image rebuild - which is also why neither has an
 # ARG pin. Checked by path, not `command -v`: the launchers installed in §13
-# answer to all three names on the PATH set above.
+# answer to both names on the PATH set above.
 #
 # OMP is fetched directly instead of `curl https://omp.sh/install.sh | sh`:
 # upstream's installer downloads the release binary and installs it unchecked.
 # GitHub records a SHA-256 for every release asset (the release API's
 # `digest`), and both the binary URL and that digest come from one read of the
-# `latest` release, so they always describe the same build. Claude's and
-# Codex's installers verify their downloads against their own manifests (Codex:
-# the release's SHA-256 digests), so they run as published.
+# `latest` release, so they always describe the same build. Claude's installer
+# verifies its download against its own manifest, so it runs as published.
 install -d -m 755 "${HOME_DIR}/.local/bin"
 # A container stop SIGKILLs an in-flight bootstrap, so no cleanup runs and its
 # temp file (possibly the full asset) stays on the bind mount - also beside an
@@ -80,7 +78,7 @@ else
   [[ -z "${omp_new}" ]] || rm -f "${omp_new}"
   rm -rf "${omp_tmp}"
 fi
-# Non-fatal: a box without Claude Code or Codex still runs OMP, and everything
+# Non-fatal: a box without Claude Code still runs OMP, and everything
 # below (identities, the agent override) must not depend on a download.
 if [[ -x "${HOME_DIR}/.local/bin/claude" ]]; then
   log_info "Claude Code already installed: ${HOME_DIR}/.local/bin/claude"
@@ -92,21 +90,6 @@ else
 fi
 if [[ -x "${HOME_DIR}/.local/bin/claude" && ! -f "${HOME_DIR}/.claude/.credentials.json" ]]; then
   register_action "Log Claude Code in once: run 'claude' in a pane and follow /login (the credentials land in ~/.claude on the bind mount and survive rebuilds)"
-fi
-# Non-interactive: no prompt, and with ~/.local/bin already on the PATH set
-# above the installer appends no PATH block to a shell profile.
-if [[ -x "${HOME_DIR}/.local/bin/codex" ]]; then
-  log_info "Codex already installed: ${HOME_DIR}/.local/bin/codex"
-else
-  log_info 'Installing Codex...'
-  if ! curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh; then
-    log_warn 'Codex install failed; re-run ./bin/devbox bootstrap.'
-  fi
-fi
-# The browser sign-in calls back to localhost on this container, which a
-# laptop browser cannot reach; the device code flow needs no callback.
-if [[ -x "${HOME_DIR}/.local/bin/codex" && ! -f "${HOME_DIR}/.codex/auth.json" ]]; then
-  register_action "Log Codex in once: allow device code sign-in in ChatGPT's security settings, then run 'codex login --device-auth' in a pane (the credentials land in ~/.codex on the bind mount and survive rebuilds)"
 fi
 
 # -- 2. Identity registry -----------------------------------------------------
@@ -528,28 +511,28 @@ if ${identities_ok}; then
 fi
 
 # -- 13. Agent git override ---------------------------------------------------
-# What makes one clone serve both you and an agent: the `omp`, `claude` and
-# `codex` launchers export GIT_CONFIG_GLOBAL=~/.config/devbox/git/agent.gitconfig
+# What makes one clone serve both you and an agent: the `omp` and `claude`
+# launchers export GIT_CONFIG_GLOBAL=~/.config/devbox/git/agent.gitconfig
 # (HTTPS rewrites, the per-operation credential helper, the bot author, signing
 # off) and a GIT_SSH_COMMAND that refuses, for their own process trees only -
 # the shared body is agent-launch. The directory is first on the PATH from
-# devbox.sh so all three resolve to the launchers ahead of the real installs in
+# devbox.sh so both resolve to the launchers ahead of the real installs in
 # ~/.local/bin (§1). fenced/ holds the `git` shim, which only agent_fence puts
 # on a PATH: it restores the fence in an agent child whose environment a tool
 # stripped. All generated files: reinstalled on every run.
 #
-# `omp`, `claude` and `codex` here are symlinks to the launcher scripts, never
+# `omp` and `claude` here are symlinks to the launcher scripts, never
 # the scripts themselves: `omp update` resolves what to replace by looking `omp`
 # up on the PATH, and would take over a plain file in place. The launchers drop
 # their own PATH entries for `update` so it lands on the real install; the
 # symlink is the backstop, since omp's updater refuses to replace a script
 # behind one.
 install -d -m 755 "${agent_dir}/fenced"
-for tool in omp-launcher claude-launcher codex-launcher devbox-git-credential devbox-git-no-ssh fenced/git; do
+for tool in omp-launcher claude-launcher devbox-git-credential devbox-git-no-ssh fenced/git; do
   install -m 755 "${TEMPLATE_DIR}/.local/libexec/devbox-agent/${tool}" "${agent_dir}/${tool}"
 done
 install -m 644 "${TEMPLATE_DIR}/.local/libexec/devbox-agent/agent-launch" "${agent_dir}/agent-launch"
-for agent in omp claude codex; do
+for agent in omp claude; do
   ln -sfn "${agent_dir}/${agent}-launcher" "${agent_dir}/${agent}"
 done
 
@@ -593,7 +576,7 @@ fi
 rm -f "${secrets_dir}"/agent.gitconfig "${secrets_dir}"/agent-*.gitconfig
 chmod 500 "${git_config_dir}"
 
-# -- 14. Agent configs (OMP, Claude Code, Codex) ------------------------------
+# -- 14. Agent configs (OMP, Claude Code) -------------------------------------
 # Seeded once - `secrets.enabled` plus the bash approval guardrail (see the
 # template's comments and docs/security.md). OMP owns the file afterwards and
 # `devbox sync omp` may replace it with the repo preset, so an existing file is never
@@ -635,54 +618,11 @@ elif jq -e '.permissions.deny == null' "${claude_settings}" >/dev/null; then
   fi
 fi
 
-# The same guardrail for Codex, as execpolicy rules in a file of its own:
-# Codex loads every *.rules under ~/.codex/rules and the strictest match wins,
-# so unlike the two above this is never anyone else's file and is rewritten on
-# every run - nothing to seed, merge or sync. The rules the TUI learns from
-# "always allow" go to default.rules beside it and cannot lift a `forbidden`.
-# Codex's own sandbox is off here: /etc/codex/config.toml in the image.
-install -d -m 755 "${HOME_DIR}/.codex/rules"
-install -m 644 "${TEMPLATE_DIR}/.codex/rules/devbox.rules" "${HOME_DIR}/.codex/rules/devbox.rules"
-
-# No shared Codex background server (0.157+, on by default): it outlives the
-# pane that started it and keeps that pane's environment for every session
-# attached later, so Moshi pins every Codex session to that first pane, and
-# its updater pulls ~370 MB releases into ~/.codex. The launcher already passes
-# --no-daemon for the fence; this stops a bare codex from starting one. In
-# ~/.codex/config.toml rather than /etc/codex/config.toml because moshi-hook's
-# check reads only that file, and §15's non-interactive `moshi-hook install`
-# skips the question it would ask. Only when the key is absent, so an explicit
-# choice of your own stands. A server already running keeps serving until
-# `codex app-server daemon stop` (docs/toolchain.md).
-codex_config="${HOME_DIR}/.codex/config.toml"
-if [[ -x "${HOME_DIR}/.local/bin/codex" ]] && ! grep -qs 'daemon_auto_start' "${codex_config}"; then
-  if "${HOME_DIR}/.local/bin/codex" features disable daemon_auto_start >/dev/null 2>&1; then
-    log_success "Turned off Codex's shared background server in ${codex_config}."
-  else
-    log_warn "Could not turn off Codex's shared background server; run 'codex features disable daemon_auto_start'."
-  fi
-fi
-
-# No Codex memories: /etc/codex/config.toml (container/codex-config.toml) turns
-# them off, but ~/.codex/config.toml outranks it, so an enable there is removed
-# - only when the effective value across both is on, as `devbox agent install`
-# does on the laptop.
-codex_bin="${HOME_DIR}/.local/bin/codex"
-if [[ -x ${codex_bin} ]] && [[ "$("${codex_bin}" features list 2>/dev/null | awk '$1 == "memories" { print $NF }')" == true ]]; then
-  if "${codex_bin}" features disable memories >/dev/null 2>&1; then
-    log_success "Turned off Codex memories in ${codex_config}."
-  else
-    log_warn "Could not turn off Codex memories; run 'codex features disable memories'."
-  fi
-fi
-
 # Which machine this is, for every agent session: ~/.config/devbox/agent-context.md
 # (the devbox template), imported by one line in ~/.claude/CLAUDE.md that OMP
-# and Claude Code read and linked as ~/.codex/AGENTS.md for Codex, plus the
-# devbox-runtime skill. What the script cannot fix - OMP's own config not
-# reading that file, a ~/.codex/AGENTS.md of your own, an image without the
-# marker - is listed as a manual step. Never fatal: it costs agents context,
-# not access.
+# and Claude Code read, plus the devbox-runtime skill. What the script cannot
+# fix - OMP's own config not reading that file, an image without the marker -
+# is listed as a manual step. Never fatal: it costs agents context, not access.
 agent_context=/opt/devbox/container/agent-context
 if agent_context_out="$(bash "${agent_context}" apply devbox "${TEMPLATE_DIR}" 2>&1)"; then
   [[ -z ${agent_context_out} ]] || while IFS= read -r line; do log_info "${line}"; done <<<"${agent_context_out}"
@@ -695,7 +635,7 @@ fi
 
 # -- 15. moshi-hook -----------------------------------------------------------
 # Companion daemon for the Moshi phone client: it owns the Unix socket the OMP
-# extension and the Claude Code and Codex hooks post lifecycle events to, serves the local gateway on
+# extension and the Claude Code hooks post lifecycle events to, serves the local gateway on
 # 127.0.0.1:24543 that the app reaches over its own SSH forward, and holds the
 # WebSocket that turns those events into push notifications and approvals.
 # Installed here rather than in the image for the same reason as the agents (§1): it
@@ -750,11 +690,10 @@ if command -v moshi-hook >/dev/null 2>&1; then
   # warning: the extension is generated by the installer, so it has to be
   # rewritten whenever the binary changes. Unscoped on purpose: it configures
   # every agent whose config directory already exists (~/.claude, ~/.omp,
-  # ~/.codex, ~/.config/opencode, ...; a binary on the PATH alone is not
-  # detected) and creates none, while `--target` writes its agents' files even
-  # when absent. For Claude it merges hook entries into ~/.claude/settings.json,
-  # for Codex into ~/.codex/hooks.json - the one change made to files either
-  # agent otherwise owns.
+  # ~/.config/opencode, ...; a binary on the PATH alone is not detected) and
+  # creates none, while `--target` writes its agents' files even when absent.
+  # For Claude it merges hook entries into ~/.claude/settings.json - the one
+  # change made to a file the agent otherwise owns.
   moshi-hook install >/dev/null 2>&1 ||
     log_warn 'moshi-hook install failed; agent events may be stale.'
   # Captured rather than piped into `grep -q`: status prints ~20 lines, grep

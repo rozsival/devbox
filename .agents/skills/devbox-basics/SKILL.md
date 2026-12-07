@@ -6,7 +6,7 @@ description: Explains how the Devbox works - the container-as-sandbox model, the
 # Devbox basics
 
 `devbox` provisions one Docker container on `<workstation>`: its own unprivileged `sshd`, published only on
-its Tailscale address. Moshi connects straight to it over SSH, running Claude Code (primary), OMP and Codex agents
+its Tailscale address. Moshi connects straight to it over SSH, running Claude Code (primary) and OMP agents
 inside, in herdr panes that survive disconnects. The laptop's herdr does not register it as a saved machine.
 
 **The container is the sandbox.** A bypassed-permission agent reaches the project tree, internet, and a
@@ -87,7 +87,7 @@ fetches - unlike `includeIf gitdir:`, which needs the directory to exist first. 
 
 The Devbox holds no private key for any identity: manual git (pane push, signed commit) borrows the
 laptop's 1Password agent, forwarded per connection with `ssh -A devbox`; agent git never touches it - the
-`claude`/`omp`/`codex` launchers rewrite their git to HTTPS with a repo-scoped token and bot author, unsigned. Agents
+`claude`/`omp` launchers rewrite their git to HTTPS with a repo-scoped token and bot author, unsigned. Agents
 write only through each identity's GitHub App (one per identity, personal included); every PAT is read-only,
 so a repo without the App is clone/fetch only. Their `gh` on a repo the App covers uses the same App token,
 so PRs carry the bot author too. The App private keys are not in the container either: a token broker on the
@@ -99,17 +99,15 @@ HTTPS fails closed. Full mechanism: `docs/git.md`, `docs/secrets.md#permissions-
 
 ## Two optional extras, not installed by default
 
-`./bin/devbox skills` (workstation) installs `skill-creator` and `find-skills` into `~/.agents/skills` (OMP and Codex)
+`./bin/devbox skills` (workstation) installs `skill-creator` and `find-skills` into `~/.agents/skills` (OMP)
 with a symlink each in `~/.claude/skills` (Claude Code), plus the `agent-browser` CLI and a Chrome build, so panes can drive a
 headless browser. `./bin/devbox sync omp` and `./bin/devbox sync claude` (laptop) apply the
 repo's OMP preset, `home/.omp/agent/config.yml`, and Claude Code preset, `home/.claude/settings.json` (`model` plus
 `permissions.deny`/`ask` rules mirroring OMP's `bash.patterns` guardrail), to the laptop and the Devbox so both share
 them; `sync omp` copies, `sync claude` merges (other tools write `hooks` into that file). Neither sync nor `skills` runs
 during bootstrap, which only seeds each preset when absent; all are idempotent.
-Claude Code and Codex are installed by bootstrap and each needs one login in a pane: `/login` in `claude`
-(`docs/toolchain.md#-claude-code`), `codex login --device-auth` for Codex (ChatGPT subscription; allow device code sign-in in
-ChatGPT's security settings first). Codex's guardrail, `home/.codex/rules/devbox.rules`, is rewritten by every
-bootstrap - no sync; its sandbox is off on the Devbox (the container is the sandbox).
+Claude Code is installed by bootstrap and needs one login in a pane: `/login` in `claude`
+(`docs/toolchain.md#-claude-code`).
 
 ## What credentials live in the box
 
@@ -126,8 +124,7 @@ key**, **no Google user credential** (`gcloud` not installed). Three layers:
   unset again right after sourcing, so no process inherits them. Nothing exports `GH_TOKEN` - the `gh` shim in
   `~/.local/libexec/devbox-agent` resolves it per invocation from the working directory, reading the file,
   same rule as git identity (`devbox-gh-token --account` reports it); plus the Claude Code OAuth login in
-  `~/.claude/.credentials.json` (from one `/login`) and the Codex login in `~/.codex/auth.json` (from one
-  `codex login --device-auth`)
+  `~/.claude/.credentials.json` (from one `/login`)
 - **Per project** - that project's `.env`, rendered on the laptop, copied in, so a leak stays scoped there;
   GCP keys are per-project too, via `GOOGLE_APPLICATION_CREDENTIALS`
 

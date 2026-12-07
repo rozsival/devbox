@@ -1,4 +1,4 @@
-local -r AGENTS=(omp claude codex)
+local -r AGENTS=(omp claude)
 
 # -- Launchers, credential helper, fence, gh and git shims ---------------------
 # Kept out of ~/.local/bin on purpose: only a launcher adds this directory to
@@ -6,7 +6,7 @@ local -r AGENTS=(omp claude codex)
 # gh, which keeps its OAuth login. fenced/ holds the `git` shim, which restores
 # the fence in an agent child whose environment a tool stripped (fenced/git).
 install -d -m 755 "${AGENT_DIR}" "${AGENT_DIR}/fenced"
-for tool in omp-launcher claude-launcher codex-launcher claude-session-env gh devbox-git-credential devbox-git-no-ssh fenced/git; do
+for tool in omp-launcher claude-launcher claude-session-env gh devbox-git-credential devbox-git-no-ssh fenced/git; do
   install -m 755 "${TEMPLATE_DIR}/.local/libexec/devbox-agent/${tool}" "${AGENT_DIR}/${tool}"
 done
 # Sourced by the launchers, claude-session-env and both shims, never run.
@@ -34,12 +34,12 @@ else
   log_warn "Linking the herdr plugin failed: ${herdr_plugin_out}"
 fi
 
-# `omp`, `claude` and `codex` must shadow the real binaries, from a directory
-# holding nothing else: it goes on your PATH ahead of ~/.local/bin, and anything
-# more in it - the gh shim above all - would shadow your own tools too. Not
-# ~/.local/bin itself: Claude's native install and Codex's standalone one keep
-# their own symlinks there and re-point them on every update, which would
-# silently drop the launcher. Symlinks rather than copies, and no launcher
+# `omp` and `claude` must shadow the real binaries, from a directory holding
+# nothing else: it goes on your PATH ahead of ~/.local/bin, and anything more
+# in it - the gh shim above all - would shadow your own tools too. Not
+# ~/.local/bin itself: Claude's native install keeps its own symlink there and
+# re-points it on every update, which would silently drop the launcher.
+# Symlinks rather than copies, and no launcher
 # script is itself named after its tool: `omp update` resolves its install
 # target by looking `omp` up on the PATH and takes over a plain file it finds
 # there in place - which used to be the launcher. The launchers drop their own
@@ -201,38 +201,13 @@ if [[ ${claude_settings_state} != invalid ]]; then
   esac
 fi
 
-# The same guardrail for Codex, as execpolicy rules in a file of its own:
-# Codex loads every *.rules under ~/.codex/rules and the strictest match wins,
-# so unlike the two above this is never anyone else's file and is rewritten on
-# every run. The rules the TUI learns from "always allow" go to default.rules
-# beside it and cannot lift a `forbidden`. The desktop app reads it too.
-install -d -m 755 "${HOME}/.codex/rules"
-install -m 644 "${TEMPLATE_DIR}/.codex/rules/devbox.rules" "${HOME}/.codex/rules/devbox.rules"
-
-# No Codex memories, as OMP (memory.backend: off) and Claude Code
-# (autoMemoryEnabled: false) have none through their presets: what an agent
-# should know lives in ~/.claude/CLAUDE.md, not in a store of its own. The
-# laptop has no Codex system layer to set it in (/etc/codex needs root), so an
-# enable in ~/.codex/config.toml - the desktop app's Settings toggle writes one
-# - is removed, leaving Codex's default, off. Only when the effective value is
-# on: `disable` deletes the key, so an explicit `memories = false` would go too.
-codex_real="$(real_agent_binary codex)"
-if [[ -n ${codex_real} ]] && [[ "$("${codex_real}" features list 2>/dev/null | awk '$1 == "memories" { print $NF }')" == true ]]; then
-  if "${codex_real}" features disable memories >/dev/null 2>&1; then
-    log_success 'Turned off Codex memories in ~/.codex/config.toml.'
-  else
-    log_warn "Could not turn off Codex memories; run 'codex features disable memories'."
-  fi
-fi
-
 # Which machine this is, for every agent session: the laptop template as
 # ~/.config/devbox/agent-context.md, one import line appended to your
 # ~/.claude/CLAUDE.md (Claude Code reads it), ~/.omp/agent/DEVBOX.md importing
-# that file for OMP (which reads nothing under ~/.claude), a copy of it with
-# its imports expanded as ~/.codex/AGENTS.md for Codex, and the devbox-runtime
-# skill; identical leftovers of OMP's migration from ~/.claude are deleted.
-# What it cannot fix - OMP's own config, a drifted migration copy, a
-# ~/.codex/AGENTS.md of your own - is listed below.
+# that file for OMP (which reads nothing under ~/.claude), and the
+# devbox-runtime skill; identical leftovers of OMP's migration from ~/.claude
+# are deleted. What it cannot fix - OMP's own config, a drifted migration
+# copy - is listed below.
 agent_context="${REPO_ROOT}/container/agent-context"
 if agent_context_out="$("${BASH}" "${agent_context}" apply laptop "${TEMPLATE_DIR}" 2>&1)"; then
   [[ -z ${agent_context_out} ]] || while IFS= read -r line; do log_success "${line}"; done <<<"${agent_context_out}"
@@ -242,7 +217,7 @@ fi
 agent_context_problems="$("${BASH}" "${agent_context}" check laptop "${TEMPLATE_DIR}" 2>&1 || true)"
 
 # -- Report ---------------------------------------------------------------------
-log_success "Installed ${AGENT_DIR}/{agent-launch,omp-launcher,claude-launcher,codex-launcher,claude-session-env,gh,fenced/git,devbox-git-credential,devbox-git-no-ssh}, ${LAUNCHER_DIR}/{omp,claude,codex}→launchers, ${BIN_DIR}/{devbox-gh-token,mcp-token,wt-herdr,devbox-identities→libexec}, ${LIBEXEC_DIR}/devbox-identities, ${GIT_CONFIG_DIR}/agent*.gitconfig (read-only), ~/.codex/rules/devbox.rules"
+log_success "Installed ${AGENT_DIR}/{agent-launch,omp-launcher,claude-launcher,claude-session-env,gh,fenced/git,devbox-git-credential,devbox-git-no-ssh}, ${LAUNCHER_DIR}/{omp,claude}→launchers, ${BIN_DIR}/{devbox-gh-token,mcp-token,wt-herdr,devbox-identities→libexec}, ${LIBEXEC_DIR}/devbox-identities, ${GIT_CONFIG_DIR}/agent*.gitconfig (read-only)"
 path_fix=${legacy_kept}
 for agent in "${AGENTS[@]}"; do
   real="$(real_agent_binary "${agent}")"

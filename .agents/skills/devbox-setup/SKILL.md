@@ -177,12 +177,10 @@ register on GitHub - already your normal, registered laptop keys.
    server that takes a static bearer token (`docs/secrets.md#-mcp-server-tokens`) and check each with
    `mcp-token --check <name>`, never the plain form, which prints the token; the server entries themselves go in
    each agent's user config on each machine (`docs/toolchain.md#-mcp-server-tokens`).
-3. Log the agents in once from a pane: `/login` in `omp` and in `claude`, `codex login --device-auth` for Codex
-   (step 6) - subscriptions, no API key needed. Anything else in `~/.config/devbox/secrets.env` (mode 600) is optional,
+3. Log the agents in once from a pane: `/login` in `omp` and in `claude` - subscriptions, no API key needed. Anything else in `~/.config/devbox/secrets.env` (mode 600) is optional,
    project-shared `KEY=value` pairs - a model API key only for a provider used by key. Every shell sources it,
    interactive or not. Never put one project's secrets here; those go in that project's `.env`. `claude-launcher`
-   unsets `ANTHROPIC_API_KEY` so Claude Code stays on its `/login` subscription; `codex-launcher` likewise unsets
-   `OPENAI_API_KEY` and `CODEX_API_KEY` so Codex stays on its ChatGPT sign-in.
+   unsets `ANTHROPIC_API_KEY` so Claude Code stays on its `/login` subscription.
 4. Set up each identity's GitHub App - every identity has one, the personal account included. In the Devbox,
    write the App's id to _that identity's own_ `app` directory from `identities.conf`: `printf '%s' '<app-id>' >
 <app>/app-id`. The private key never goes into the container: on the workstation, re-run
@@ -195,10 +193,6 @@ register on GitHub - already your normal, registered laptop keys.
    then delete the old key on GitHub and the file; `docs/secrets.md#rotating-an-app-key`).
 5. Log Claude Code in once (bootstrap installed it): `ssh -t devbox claude`, then `/login`, open the URL on
    the laptop, paste the code back. Lands in `~/.claude/.credentials.json`; survives rebuilds.
-6. Log Codex in once (bootstrap installed it, and lists this step while `~/.codex/auth.json` is missing): allow device
-   code sign-in in ChatGPT's security settings, then `ssh -t devbox codex login --device-auth` and enter the code in a
-   browser - the usual browser callback to localhost cannot reach the container. Lands in `~/.codex/auth.json` on the
-   bind mount; survives rebuilds. Codex runs on the ChatGPT subscription.
 
 No `op` step: the container holds no 1Password account or `op` binary. Project secrets render on the
 laptop (`op inject -i .env.tpl -o .env`), copy in; Google APIs need a per-project service-account key, never
@@ -207,7 +201,7 @@ laptop (`op inject -i .env.tpl -o .env`), copy in; Google APIs need a per-projec
 Manual git and signing need the agent forwarded (`ssh -A devbox`, not plain `ssh devbox`, Moshi, or
 `./bin/devbox shell`): `ssh -T git@github.com` → `Hi <your-github-username>!`, `ssh -P work -T git@github.com`
 → `Hi <your-work-username>!` for any identity with its own key (`devbox-identities get work tag`). Agent
-sessions (`claude`/`omp`/`codex` launchers) skip this, pushing HTTPS with a token minted per operation. Full mechanism:
+sessions (`claude`/`omp` launchers) skip this, pushing HTTPS with a token minted per operation. Full mechanism:
 `docs/git.md`.
 
 ## Optional but recommended, after the phases pass

@@ -7,15 +7,14 @@ in this repository.
 
 `devbox` provisions a containerised remote development environment on the AI coding workstation: one
 Docker container running an unprivileged `sshd` published only on the node's Tailscale address, so Moshi can
-connect straight to it and run Claude Code, OMP and Codex agents inside it, in herdr panes (the laptop's herdr does not
+connect straight to it and run Claude Code and OMP agents inside it, in herdr panes (the laptop's herdr does not
 register it as a saved machine). The container is the agent
 sandbox -
 it reaches the project tree, the internet and a rootless project Docker daemon, never the host filesystem or
 the host's root Docker daemon.
 
-Agent roles: **Claude Code is the primary agent**, OMP the secondary one, and Codex the third supported harness.
-Each gets a launcher, the git fence, a guardrail and the agent context on both machines; list them in that order in
-docs.
+Agent roles: **Claude Code is the primary agent**, OMP the secondary one. Each gets a launcher, the git fence, a
+guardrail and the agent context on both machines; list them in that order in docs.
 
 ## Stack
 
@@ -24,8 +23,8 @@ docs.
   with the compose and buildx plugins, Node 26 (default) + 24 / pnpm 12 through nvm in `/opt/nvm`, Rust through rustup in
   `/opt/rustup` + `/opt/cargo` and Ruby built from source into `/opt/ruby`. No `op` and no
   `gcloud`: the container holds no vault and no Google account (see `docs/secrets.md`)
-- **Agents**: Claude Code (primary), OMP (secondary) and Codex, installed by bootstrap into `~/.local/bin` on the
-  bind mount (unpinned, like `moshi-hook`: each updates itself there), all three started through the agent launchers
+- **Agents**: Claude Code (primary) and OMP (secondary), installed by bootstrap into `~/.local/bin` on the
+  bind mount (unpinned, like `moshi-hook`: each updates itself there), both started through the agent launchers
 - **Runtime**: `sshd` on container port 2222, published as `${BIND_ADDR}:2223` and `127.0.0.1:2223`
 - **Project Docker**: a second, rootless `dockerd` owned by the dedicated host user `dev` (uid 1001), socket
   `/run/devbox/docker.sock` bind-mounted in; provisioned once by `sudo ./bin/devbox docker setup`
@@ -73,10 +72,10 @@ docs.
     reference
   - `docs/connecting.md` - Moshi, `ssh devbox`, `./bin/devbox shell`, cloning, port forwarding
   - `docs/git.md` - the identity registry, manual vs agent git, the credential helper, signing, laptop install
-  - `docs/toolchain.md` - pinned versions, install locations, Claude Code, OMP, Codex, MCP server tokens (`mcp-token`
+  - `docs/toolchain.md` - pinned versions, install locations, Claude Code, OMP, MCP server tokens (`mcp-token`
     and each agent's per-machine server entry), Moshi/`moshi-hook`, agent skills, adding a tool
-  - `docs/secrets.md` - the three secret layers, `secrets.env`, `GH_TOKEN`, `MCP_TOKEN_<NAME>`, the Claude Code, OMP
-    and Codex logins, GCP ADC, App credentials
+  - `docs/secrets.md` - the three secret layers, `secrets.env`, `GH_TOKEN`, `MCP_TOKEN_<NAME>`, the Claude Code and OMP
+    logins, GCP ADC, App credentials
   - `docs/cli.md` - the `bin/devbox` reference (cheat sheet, workstation, laptop and `doctor` commands),
     `devbox-identities`, and the maintainer workflow for editing the CLI
   - `docs/networking.md` - exposure model, why UFW cannot block a published port, tunnels
@@ -95,14 +94,13 @@ docs.
   `~/.config/devbox/identities.conf` instead (see the `home/` bullet below) - an enumeration of
   per-account variables is what that file replaced
 - `Dockerfile` - pinned toolchain plus `bash-completion`, with one late `RUN` that has the pinned binaries write their
-  own completions into `/usr/local/share/bash-completion/completions` (no download; `omp`/`codex` get a stub running
-  their generator on the first TAB, since they self-update); `NVM_DIR=/opt/nvm`, `COREPACK_HOME=/opt/corepack`,
+  own completions into `/usr/local/share/bash-completion/completions` (no download; `omp` gets a stub running
+  its generator on the first TAB, since it self-updates); `NVM_DIR=/opt/nvm`, `COREPACK_HOME=/opt/corepack`,
   `RUSTUP_HOME=/opt/rustup`, `CARGO_HOME=/opt/cargo` and the `/opt/ruby` prefix exist because `/home/dev` is bind-mounted and would shadow a
   home-directory install (the rustup proxies in `/usr/local/bin` are wrappers that default those two variables);
   `herdr` must land in `/usr/local/bin` because non-interactive SSH sessions get the default PATH;
   `/etc/devbox-env` is the root-owned marker behind `DEVBOX_ENV=devbox` (a file in the image, not `ENV`,
-  because sshd starts every session with a fresh environment and nothing in the bind mount may decide it);
-  `/etc/codex/config.toml` is a symlink to `container/codex-config.toml` (below), made like the `devbox-ports` one
+  because sshd starts every session with a fresh environment and nothing in the bind mount may decide it)
 - `docker-compose.yml` - `${BIND_ADDR}:${DEVBOX_SSH_PORT}:2222` is the entire network boundary, written
   `${BIND_ADDR:?...}` so compose itself refuses an empty address instead of publishing on `0.0.0.0`; `user:`,
   `cap_drop: [ALL]`, `no-new-privileges`, no root docker socket, no identity in `environment:` either - same
@@ -125,14 +123,8 @@ docs.
   place - upstream's `omp.sh` installer checks nothing - with a download that aborts only when stalled, never on
   a total time cap; every run, installed or not, first deletes `~/.local/bin/.omp.??????` temp files older than 5
   minutes, which only a killed run leaves (a live download writes at least every ~40 s), so a concurrent
-  bootstrap's download survives; plus Claude Code via its native installer, which verifies its own download, and
-  Codex via its standalone installer (`curl -fsSL https://chatgpt.com/codex/install.sh` with `CODEX_NON_INTERACTIVE=1`,
-  when `~/.local/bin/codex` is absent; it verifies its downloads against the release's SHA-256 digests, and
-  `~/.local/bin/codex` links into `~/.codex/packages/standalone`); all three non-fatal, Claude's one-time `/login`
-  registered as a manual step until `~/.claude/.credentials.json` exists and Codex's sign-in until
-  `~/.codex/auth.json` exists (allow device code sign-in in ChatGPT's security settings, then `codex login
-  --device-auth` in a pane - the browser callback to localhost cannot reach the container; Codex runs on the ChatGPT
-  subscription, the credentials live in `~/.codex` on the bind mount and survive rebuilds); 2 the
+  bootstrap's download survives; plus Claude Code via its native installer, which verifies its own download; both
+  non-fatal, Claude's one-time `/login` registered as a manual step until `~/.claude/.credentials.json` exists); 2 the
   identity registry (installs `devbox-identities` in `~/.local/libexec` and symlinks it into
   `~/.local/bin`, since `devbox.sh` puts only the latter on the PATH and every checklist tells people to
   run `devbox-identities check`, then `di_check`s
@@ -176,7 +168,7 @@ docs.
   11 the box-wide `secrets.env`; 12 `gh` (the `~/.local/libexec/devbox-agent` shim plus the per-identity
   token checklist, each identity checked with its own `devbox-gh-token --identity <slug>` and `GH_HOST` set to
   that identity's host, for every identity; beside `devbox-gh-token`, `mcp-token`, the MCP server header helper);
-  13 the agent git override (`agent-launch` and the three launchers plus their `claude`/`omp`/`codex`
+  13 the agent git override (`agent-launch` and the two launchers plus their `claude`/`omp`
   symlinks, credential helper,
   fence, the *rendered* `agent.gitconfig` and one `agent-<slug>.gitconfig` per identity claiming a `dir` -
   every one of them, inherited authors included, since git applies every matching `includeIf` and a nested
@@ -188,58 +180,27 @@ docs.
   rules carrying the same guardrail, *merged* in with `jq` - never copied, since `moshi-hook` and IDE
   integrations write the same file - when the file is missing or has no `permissions.deny`, the old file kept
   as `settings.json.bak`; invalid JSON registered as a manual action; a file already holding
-  `permissions.deny` left alone), placed before §15 because `moshi-hook` merges its hooks into that same file, and
-  Codex's `~/.codex/rules/devbox.rules` (the execpolicy guardrail, `home/.codex/rules/devbox.rules`: a file of
-  Codex's own, rewritten on every run - nothing seeded, merged or synced, so there is no `devbox sync codex`) and,
-  when `~/.codex/config.toml` does not mention it, `codex features disable daemon_auto_start` (Codex's shared
-  background server keeps the environment of the pane that first started it, so Moshi pins every session to that
-  pane; in the user file because Moshi's check reads only that one, and §15's `moshi-hook install` runs without the
-  terminal its own offer needs; a server already running needs `codex app-server daemon stop` once) and, when
-  `codex features list` reports memories on, `codex features disable memories` (removes the enable from the user
-  file, which outranks the system layer's `memories = false`; `devbox agent install` does the same on the laptop,
-  which has no system layer);
+  `permissions.deny` left alone), placed before §15 because `moshi-hook` merges its hooks into that same file;
   then the agent context (`container/agent-context apply devbox`, below), its `check` failures - the image
-  lacking `/etc/devbox-env`, OMP's config not reading `~/.claude/CLAUDE.md`, a `~/.codex/AGENTS.md` of the user's
-  own, a non-empty `~/.codex/AGENTS.override.md` - registered as manual actions;
+  lacking `/etc/devbox-env`, OMP's config not reading `~/.claude/CLAUDE.md` - registered as manual actions;
   15 `moshi-hook` plus its hooks for every agent whose config directory exists (an unscoped `moshi-hook install`,
-  which creates none - Codex's land in `~/.codex/hooks.json` once `~/.codex` exists); 16 the printed manual checklist
+  which creates none); 16 the printed manual checklist
 - `container/sshd_config` - unprivileged sshd: `UsePAM no`, pubkey-only, absolute paths, `AllowTcpForwarding
   yes` (dev-server tunnels), `AllowAgentForwarding yes` (the `ssh -A devbox` escape hatch only - the
   container holds no private key of its own) and `MaxSessions 32` (herdr channels); it accepts only
   `TERM`/`COLORTERM` from the client and sets `LANG=en_US.UTF-8` itself (`SetEnv`), since Apple clients send
   `LC_CTYPE=UTF-8`, which no Linux locale matches
-- `container/codex-config.toml` - Codex's system config layer on the Devbox, which the `Dockerfile` symlinks to
-  `/etc/codex/config.toml`: root-owned, outside the bind mount, and live without a rebuild because the link points
-  into the read-only `container/` bind mount (one rebuild creates the link). The lowest-precedence layer -
-  `~/.codex/config.toml`, a trusted project's `.codex/config.toml` and `-c`/`--sandbox` override it - so it sets
-  machine defaults only, never a guardrail (that is `~/.codex/rules/devbox.rules`): `sandbox_mode =
-  "danger-full-access"`, because Codex's Linux sandbox is bubblewrap, which needs a user namespace that Docker's
-  default seccomp profile refuses without `CAP_SYS_ADMIN` (`cap_drop: [ALL]`, `no-new-privileges`). The container is
-  the sandbox, the same footing as Claude Code and OMP here; approvals keep their default (`on-request`), so the rules
-  still prompt and forbid; and `[features] memories = false`, no agent keeping a memory store of its own (OMP's preset
-  sets `memory.backend: 'off'`, Claude Code's `autoMemoryEnabled: false`). The laptop gets no such file and keeps
-  Codex's own macOS Seatbelt sandbox defaults
 - `container/skills.sh` - optional, explicitly invoked (`./bin/devbox skills`): pinned `agent-browser` CLI +
   Chrome build, then the `skill-creator` and `find-skills` skills via
   `npx skills add <github tree URL at a pinned ref> --global --agent universal claude-code --yes` - each skill
   pinned like a binary (find-skills at the tag of the skills CLI version already pinned there,
-  skill-creator at a commit) - `~/.agents/skills` for OMP and Codex, a symlink per
+  skill-creator at a commit) - `~/.agents/skills` for OMP, a symlink per
   skill in `~/.claude/skills` for Claude Code. Chrome's shared libraries are in the `Dockerfile`
   because `--with-deps` needs root. Global npm installs pass `--prefix "$HOME/.local"` per call so the bins
   stay on the bind mount; never export `NPM_CONFIG_PREFIX` - nvm then refuses to activate its default Node
 - `home/` - templates installed into `/home/dev` by bootstrap (and onto the laptop by `devbox agent install`);
   generated files, not user-edited. `home/.omp/agent/config.yml` and `home/.claude/settings.json` are the two
   agent presets, applied to both machines by `devbox sync omp` / `devbox sync claude`.
-  `home/.codex/rules/devbox.rules` is Codex's guardrail, not a preset: execpolicy `prefix_rule`s (Starlark,
-  decisions `forbidden`/`prompt`) in a file of its own that both installers rewrite on every run, so nothing is
-  seeded, merged or synced (there is no `devbox sync codex`). Codex loads every `*.rules` in `~/.codex/rules` and the
-  strictest match wins (forbidden > prompt > allow), so "always allow" clicks, which Codex writes to `default.rules`,
-  never lift a `forbidden`. Same categories as the Claude/OMP guardrail, but coarser than their globs: a prefix rule
-  sees only the start of the argv, so a flag later in the line, an assignment (`GIT_CONFIG_GLOBAL=x git push`,
-  `export ...`) or a non-plain `bash -lc` script falls past it, and every Vercel/Neon invocation prompts (reads
-  included). `make lint` loads it with `codex execpolicy check` when `codex` is installed, which also runs its inline
-  match/not_match examples; to change it: edit, `make lint`, then `devbox agent install` (laptop) and `deploy` +
-  `bootstrap` (Devbox).
   `home/.config/devbox/identities.conf.example` is the template for
   `~/.config/devbox/identities.conf` - the one file naming who this box is, per account and per directory
   tree. Neither installer copies it: it validates, so seeding it would hand git and every agent session the
@@ -248,26 +209,23 @@ docs.
   `di_check`, the `di_render_*` functions) and installed as the `devbox-identities` CLI; deliberately bash 3.2
   compatible, since the laptop-side launchers and shims run under whatever `/usr/bin/env bash` macOS provides.
   `home/.local/libexec/devbox-agent/` holds `agent-launch`, the one body the launchers source (`claude-launcher`,
-  `omp-launcher`, `codex-launcher` are three lines each): it exports `GIT_CONFIG_GLOBAL`, the SSH fence,
+  `omp-launcher` are three lines each): it exports `GIT_CONFIG_GLOBAL`, the SSH fence,
   `GIT_TERMINAL_PROMPT=0`, a login-less `GH_CONFIG_DIR` and `DEVBOX_ENV` (`devbox` when `/etc/devbox-env`
   exists, else `laptop`) for its own process tree only - on the laptop,
   bare `gh` would otherwise fall back to your OAuth login - and clears what the calling shell carries for
   you: an IDE terminal's askpass (`GIT_ASKPASS`, `SSH_ASKPASS`, `VSCODE_GIT_*` - it answers git with your own
   GitHub login), `GITHUB_TOKEN` and the two enterprise token variables, `SSH_AUTH_SOCK`, and the
   `GIT_AUTHOR_*`/`GIT_CONFIG_COUNT`/`GIT_CONFIG_PARAMETERS` overrides that outrank every gitconfig
-  (`GH_TOKEN` stays: the shim honours an explicit one as deliberate); `codex-launcher` also unsets `OPENAI_API_KEY`
-  and `CODEX_API_KEY`, so a key from `secrets.env` or a shell is never billed instead of the ChatGPT sign-in (as
-  `claude-launcher` drops `ANTHROPIC_API_KEY`), and passes `--no-daemon`, because a session attached to Codex's shared
-  background server runs under that server's environment, unfenced if the desktop app or a bare `codex` started it.
-  Each launcher is reached as `claude`/`omp`/`codex` only
+  (`GH_TOKEN` stays: the shim honours an explicit one as deliberate); `claude-launcher` also drops
+  `ANTHROPIC_API_KEY`, so a key from `secrets.env` or a shell is never billed instead of the `/login` subscription.
+  Each launcher is reached as `claude`/`omp` only
   through a symlink and never as a file named after its tool, because `omp update` resolves its install
   target by looking `omp` up on the PATH and takes a plain file there over in place - it once wrote the
   release binary onto the launcher, dropping agent sessions back on the user's gitconfig and SSH keys; the
   launchers drop their own PATH entries for `update` (the exports still apply, so a misread argv stays
   fenced) so the updater lands on the real install, and the symlink confines a missed argv shape to omp's
   shebang refusal. Never put a launcher symlink in `~/.local/bin`: Claude's native install owns
-  `~/.local/bin/claude` and re-points it on every auto-update, Codex's installer and `codex update` re-point
-  `~/.local/bin/codex` (on the laptop Codex may also come from Homebrew, `brew install --cask codex`) - on the Devbox the symlinks live in
+  `~/.local/bin/claude` and re-points it on every auto-update - on the Devbox the symlinks live in
   `devbox-agent` itself, on the laptop in `devbox-agent/launchers`, a directory holding nothing else that
   the user puts first on the PATH. Beside them, the `gh` shim that deliberately shadows
   the real `gh` on the PATH: with `devbox-gh-token` it resolves `GH_TOKEN_<SLUG>` per invocation from the
@@ -304,7 +262,7 @@ docs.
     that from every login bash, putting the user's name and email on five agent commits, and git's lock file
     makes the directory mode the only thing that stops such a write. `home/.bash_profile` exists only to
     reassert the `PATH` order for login shells: bash prefers it over `~/.profile`, which it sources first,
-    because the distro's file prepends `~/.local/bin` *after* `~/.bashrc` and so put the real `claude`/`omp`/`codex`
+    because the distro's file prepends `~/.local/bin` *after* `~/.bashrc` and so put the real `claude`/`omp`
     ahead of the launchers in every interactive `ssh devbox`, herdr pane and `./bin/devbox shell`; `devbox.sh`
     therefore asserts the order (move to front) instead of prepending only when absent
 - `host/devbox-broker` - the GitHub App token broker, the one file that runs on the workstation outside the container
@@ -336,12 +294,9 @@ docs.
   tells every agent session which machine it runs on.
   `apply` renders the side's `home/.config/devbox/agent-context/<side>.md` into
   `~/.config/devbox/agent-context.md`, the `home/.agents/skills/devbox-runtime` skill into `~/.agents/skills` (OMP
-  and Codex read it there) with a `~/.claude/skills` link (only a link or nothing there is replaced), appends one
+  reads it there) with a `~/.claude/skills` link (only a link or nothing there is replaced), and appends one
   `@~/.config/devbox/agent-context.md` line to `~/.claude/CLAUDE.md` when missing - the rest of that file is
-  the user's - and writes `~/.codex/AGENTS.md` as a copy of that `CLAUDE.md` with its whole-line `@` imports
-  expanded (Codex reads that one global file and expands no imports), so whatever the user adds to `CLAUDE.md`
-  reaches Codex after the next run. The copy starts with a marker comment: only a file with it, the link earlier
-  versions made, or an absent or empty one is rewritten; any other holds the user's own text, which `check` reports.
+  the user's.
   That one file reaches Claude Code natively and OMP, which since 19.3 reads nothing under `~/.claude`, through
   `~/.omp/agent/DEVBOX.md`: one `@~/.claude/CLAUDE.md` line, rewritten every run and loaded through
   `contextFiles.extra: [DEVBOX.md]` in the shared preset (OMP expands the import and, unlike an `AGENTS.md`, passes an
@@ -350,9 +305,8 @@ docs.
   `~/.omp/agent` while it is identical (a copy of or link to `CLAUDE.md` as `AGENTS.md`, copies of the
   `~/.claude/skills` skills - OMP would load them twice). `check` prints one problem per line: stale files, a missing
   import, a missing `DEVBOX.md` or `contextFiles.extra`/`skills.customDirectories` entry, `custom-context` in
-  `disabledProviders` (parsed with awk, no YAML tool on either machine), a migration copy left or drifted, a
-  `~/.codex/AGENTS.md` that is stale or the user's own, a non-empty `~/.codex/AGENTS.override.md` (Codex reads it
-  instead of `AGENTS.md`), and the `/etc/devbox-env` marker missing on the Devbox or present on the laptop. It never
+  `disabledProviders` (parsed with awk, no YAML tool on either machine), a migration copy left or drifted, and the
+  `/etc/devbox-env` marker missing on the Devbox or present on the laptop. It never
   edits OMP's config.
   Bash >= 4.2 and BSD tools, since the laptop runs it under `bin/devbox`
 - `bashly-settings.yml`, `cli/` and `bin/devbox` - the one CLI for both machines. `bashly-settings.yml` points
@@ -376,7 +330,7 @@ docs.
     container (build, recreate), where `update` only upgrades the agent tools in place; `hook` restarts the `moshi-hook`
     daemon with a detached `exec` precisely so it does not have to (`--update` runs `moshi-hook update` and
     rewrites every agent's hooks first, aborting before the old daemon is stopped if the update
-    fails); `update` runs `omp update`, `claude update` and `codex update` (through the launchers' `update` passthrough), then
+    fails); `update` runs `omp update` and `claude update` (through the launchers' `update` passthrough), then
     `moshi-hook update`, `moshi-hook install` (every agent's hooks, run even when the update failed) and the
     restart, each failure counted rather than fatal and a failed `moshi-hook update` skipping the restart; `keys`
     prints every identity's installed public keys (or "not set") plus the sshd host-key
@@ -478,11 +432,11 @@ docs.
     sides, so a broken registry never becomes the one the Devbox boots from. `sync` host: argument, then
     `DEVBOX_SSH_HOST` (environment or `.push.env`), then `devbox`
   - `devbox agent install` - idempotent: installs the same agent git override the Devbox bootstraps (`agent-launch`,
-    `claude-launcher`, `omp-launcher`, `codex-launcher`, `claude-session-env`, `gh` shim, `fenced/git` shim, credential helper, fence,
+    `claude-launcher`, `omp-launcher`, `claude-session-env`, `gh` shim, `fenced/git` shim, credential helper, fence,
     `devbox-gh-token`, `mcp-token`, `wt-herdr`, the `devbox.worktrunk` herdr plugin in `~/.local/libexec/herdr-worktrunk`
     linked by its `worktrunk.sh link`, `devbox-identities` in `~/.local/libexec` with a `~/.local/bin`
     symlink so it answers
-    by name, the read-only *rendered* `git/agent*.gitconfig`, and `claude`/`omp`/`codex` symlinks to the launchers in
+    by name, the read-only *rendered* `git/agent*.gitconfig`, and `claude`/`omp` symlinks to the launchers in
     `~/.local/libexec/devbox-agent/launchers` - removing the pre-Claude `~/.local/bin/omp` symlink only once
     `omp` already resolves through that directory, since until the PATH line exists the old link is what
     keeps `omp` fenced), and prints the `cp` command for `~/.config/devbox/identities.conf` rather than
@@ -495,12 +449,8 @@ docs.
     a `SessionStart` hook running `claude-session-env` to `~/.claude/settings.json`: it sources `agent-launch`, runs
     the `agent_fence` both launchers run and writes its exports and unsets into the session's `CLAUDE_ENV_FILE`, which
     Claude Code runs before every Bash command - the fence and `DEVBOX_ENV=laptop` for Claude desktop app sessions no
-    launcher starts (Bash commands only; there is no Codex counterpart - `shell_environment_policy` could set the git
-    exports but not the `gh` shim's `PATH` and would need a TOML merge into the desktop app's `config.toml` - so sessions the ChatGPT/Codex
-    desktop app starts stay unfenced - they still read `~/.codex/AGENTS.md`, whose laptop context tells an agent with
-    an empty `DEVBOX_ENV` to stop before any git push or `gh` write, and still load the rules file; only
-    launcher-started `codex` is fenced); installs `~/.codex/rules/devbox.rules` (rewritten every run);
-    reports whether `claude`, `omp` and `codex` resolve to their launchers (`codex` not installed: "launcher ready") -
+    launcher starts (Bash commands only);
+    reports whether `claude` and `omp` resolve to their launchers (an agent not installed: "launcher ready") -
     printing the one `PATH` line for the user's shell rc until they do - and the remaining manual steps (PATs,
     App credentials); also runs `container/agent-context apply laptop` and lists its `check` failures as
     manual steps
@@ -515,10 +465,9 @@ docs.
     remote per pattern (email, signing key, `core.sshCommand`), no
     clone left on a stale SSH-alias remote or setting its own `user.name`/`user.email` (which outranks the agent author), the registry itself (`devbox-identities check`), every gitconfig
     signing via `op-ssh-sign` with the right `signing_*.pub` (the base `[user]` name/email being the default
-    identity's), the agent override installed - the static files (`codex-launcher`, the herdr plugin's two files and
-    `~/.codex/rules/devbox.rules` included)
-    byte-identical to `home/`'s templates, the agent gitconfigs byte-identical to a fresh
-    `devbox-identities render agent-gitconfig` - with `claude`, `omp` and `codex` resolving through
+    identity's), the agent override installed - the static files (the herdr plugin's two files
+    included) byte-identical to `home/`'s templates, the agent gitconfigs byte-identical to a fresh
+    `devbox-identities render agent-gitconfig` - with `claude` and `omp` resolving through
     `devbox-agent/launchers` symlinks (a plain file is an `omp update` takeover), the `claude-session-env`
     `SessionStart` hook present in `~/.claude/settings.json`, the herdr plugin linked and current (`worktrunk.sh status`,
     which `doctor host` reads in the container too; disabled or registered elsewhere only reported), and
@@ -533,10 +482,8 @@ docs.
     deliberately one name and one file rather than two - and skips that one check when it is unset. Unsets
     the launcher's exports and strips its PATH entries (the agent directory and its `fenced/`, whose `git` shim would
     re-apply the fence) first, so it is meaningful from inside an agent session.
-    Also fails each `container/agent-context check laptop` problem (the `~/.codex/AGENTS.md` copy included); `doctor
-    host` runs `check devbox` in the container the same way, probes `codex --version`, requires `codex` to resolve to
-    its launcher through a symlink, and fails when `~/.codex/rules/devbox.rules` differs from the repo's (run
-    bootstrap) or `/etc/codex/config.toml` is missing (rebuild).
+    Also fails each `container/agent-context check laptop` problem; `doctor host` runs `check devbox` in the
+    container the same way.
     `file_mode` (`cli/lib/machine.sh`) uses perl because BSD and GNU `stat` disagree and both can be on a macOS
     PATH
   - `devbox deploy` - rsync of an allowlist, not the tree: only `bin/`, `container/`, `home/`, `host/`, `Dockerfile`,
