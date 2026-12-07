@@ -142,6 +142,14 @@ All of them: pinned binaries in `/usr/local/bin` (`node`/`npm`/`npx`/`corepack`/
 `ssh devbox 'command -v omp claude codex node pnpm herdr'` and `ssh devbox 'bash -lc "command -v omp claude codex"'` —
 the second must print `~/.local/libexec/devbox-agent/omp`, `…/claude` and `…/codex`, the launchers.
 
+### `bash: warning: setlocale: LC_CTYPE: cannot change locale (UTF-8)` — why?
+
+The client sent its own locale. Apple platforms set `LC_CTYPE=UTF-8`, a bare codeset that no Linux locale is named
+after, so every bash that starts warns once. Plain `ssh` from the laptop hid it by also sending `LC_ALL`, which
+outranks `LC_CTYPE`; Moshi doesn't. `container/sshd_config` therefore takes no locale from the client and sets
+`LANG=en_US.UTF-8`, the one locale the image generates. A herdr server started before that change keeps the old
+variable in every pane it opens: run `unset LC_CTYPE` in the pane, or restart the server.
+
 ### Can I use VS Code / JetBrains Remote?
 
 Yes — point Remote-SSH at `devbox`: an OpenSSH server, `sftp` enabled.

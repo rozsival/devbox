@@ -205,7 +205,9 @@ docs.
   which creates none - Codex's land in `~/.codex/hooks.json` once `~/.codex` exists); 16 the printed manual checklist
 - `container/sshd_config` - unprivileged sshd: `UsePAM no`, pubkey-only, absolute paths, `AllowTcpForwarding
   yes` (dev-server tunnels), `AllowAgentForwarding yes` (the `ssh -A devbox` escape hatch only - the
-  container holds no private key of its own) and `MaxSessions 32` (herdr channels)
+  container holds no private key of its own) and `MaxSessions 32` (herdr channels); it accepts only
+  `TERM`/`COLORTERM` from the client and sets `LANG=en_US.UTF-8` itself (`SetEnv`), since Apple clients send
+  `LC_CTYPE=UTF-8`, which no Linux locale matches
 - `container/codex-config.toml` - Codex's system config layer on the Devbox, which the `Dockerfile` symlinks to
   `/etc/codex/config.toml`: root-owned, outside the bind mount, and live without a rebuild because the link points
   into the read-only `container/` bind mount (one rebuild creates the link). The lowest-precedence layer -
