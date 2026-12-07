@@ -10,7 +10,7 @@
 # (`my-server` -> MCP_TOKEN_MY_SERVER) - see docs/secrets.md.
 #
 #   mcp-token <name>         # {"Authorization":"Bearer <token>"} - Claude Code's
-#                            # headersHelper, Codex's http_headers_helper
+#                            # headersHelper
 #   mcp-token --raw <name>   # Bearer <token> - an OMP "!" header value
 #   mcp-token                # <name> from $CLAUDE_CODE_MCP_SERVER_NAME, which
 #                            # Claude Code sets for a headersHelper

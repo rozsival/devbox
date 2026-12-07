@@ -339,10 +339,10 @@ RUN set -eux; \
 # downloaded. /usr/local/share comes first in bash-completion's search path and
 # each file is sourced on the first TAB after its command. npm's and pnpm's
 # scripts ask the binary at TAB time, so `nvm use` keeps them right; nvm's own
-# completion is sourced by home/.bashrc.d/devbox.sh. OMP and Codex update
-# themselves in ~/.local/bin, so their files only run the tool's own generator
-# on the first TAB instead of freezing one version's subcommands here; Claude
-# Code ships no generator.
+# completion is sourced by home/.bashrc.d/devbox.sh. OMP updates itself in
+# ~/.local/bin, so its file only runs OMP's own generator on the first TAB
+# instead of freezing one version's subcommands here; Claude Code ships no
+# generator.
 RUN set -eux; \
   d=/usr/local/share/bash-completion/completions; \
   mkdir -p "$d"; \
@@ -352,7 +352,6 @@ RUN set -eux; \
   npm completion >"$d/npm"; \
   pnpm completion bash >"$d/pnpm"; \
   printf 'complete -C /usr/local/bin/terraform terraform\n' >"$d/terraform"; \
-  printf '# Generated on the first TAB: codex updates itself.\neval "$(command codex completion bash 2>/dev/null)"\n' >"$d/codex"; \
   printf '# Generated on the first TAB: omp updates itself.\neval "$(command omp completions bash 2>/dev/null)"\n' >"$d/omp"; \
   for f in "$d"/*; do test -s "$f"; bash -n "$f"; done
 
@@ -371,12 +370,6 @@ RUN ln -sf /opt/devbox/container/devbox-ports /usr/local/bin/devbox-ports
 # nothing in the bind-mounted home may decide it, and a file rather than ENV
 # because sshd starts every session with a fresh environment.
 RUN printf 'devbox\n' >/etc/devbox-env
-
-# Codex's system config layer (container/codex-config.toml): the container is
-# the sandbox, so Codex defaults to running commands without its own. A symlink
-# into the read-only container/ bind mount, like devbox-ports above: root-owned,
-# outside /home/dev, and a host edit is live without a rebuild.
-RUN mkdir -p /etc/codex && ln -sf /opt/devbox/container/codex-config.toml /etc/codex/config.toml
 
 # The container has no root process at runtime: sshd runs as `dev` and only ever
 # authenticates the user it already runs as (UsePAM no, pubkey-only), so it needs

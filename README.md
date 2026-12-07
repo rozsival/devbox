@@ -7,10 +7,10 @@
 ![Platform](https://img.shields.io/badge/Platform-Ubuntu%2026.04%20LTS-0A84FF)
 ![Runtime](https://img.shields.io/badge/Runtime-Docker%20%2B%20rootless%20project%20daemon-2496ED)
 ![Network](https://img.shields.io/badge/Network-Tailscale%20only-4CAF50)
-![Agents](https://img.shields.io/badge/Agents-Claude%20Code%20%2B%20OMP%20%2B%20Codex-F46800)
+![Agents](https://img.shields.io/badge/Agents-Claude%20Code%20%2B%20OMP-F46800)
 
 One Docker container with its own unprivileged `sshd`, published only on the node's Tailscale address. Moshi connects
-straight to it over SSH and drives **Claude Code** (the primary agent), **OMP** and **Codex** agents inside, in herdr
+straight to it over SSH and drives **Claude Code** (the primary agent) and **OMP** agents inside, in herdr
 panes that keep running across disconnects — the container is the agent sandbox.
 
 **[📚 Documentation](docs/README.md)** · [Installation](docs/installation.md) · [Connecting](docs/connecting.md) ·
@@ -42,8 +42,7 @@ panes that keep running across disconnects — the container is the agent sandbo
 
 Setup spans the laptop, the workstation and 1Password, so let an agent drive it. You need a workstation running
 Ubuntu 26.04 LTS with Docker and Tailscale ≥ 1.98, and a laptop with 1Password and
-[Claude Code](https://claude.com/claude-code), [OMP](https://github.com/can1357/oh-my-pi) or
-[Codex](https://github.com/openai/codex).
+[Claude Code](https://claude.com/claude-code) or [OMP](https://github.com/can1357/oh-my-pi).
 
 Clone this repo on the laptop, start the agent in the checkout (each loads the repo's `devbox-setup` and
 `devbox-laptop` skills) and paste:

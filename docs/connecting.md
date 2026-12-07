@@ -137,10 +137,10 @@ the stale line: `ssh-keygen -R '[<workstation>]:2223'`, reconnect.
 ### Which tools resolve in a non-interactive `ssh devbox '<cmd>'`?
 
 All of them: pinned binaries in `/usr/local/bin` (`node`/`npm`/`npx`/`corepack`/`pnpm`, symlinked from `/opt/nvm`);
-`~/.bashrc.d/devbox.sh` loads _above_ Ubuntu's non-interactive early return, putting `~/.local/bin` (Claude Code's, OMP's and Codex's install dir) on `PATH`, and `~/.bash_profile` reasserts that order for login shells, where
+`~/.bashrc.d/devbox.sh` loads _above_ Ubuntu's non-interactive early return, putting `~/.local/bin` (Claude Code's and OMP's install dir) on `PATH`, and `~/.bash_profile` reasserts that order for login shells, where
 `~/.profile` would re-prepend `~/.local/bin` ahead of the agent launchers. Verify both routes:
-`ssh devbox 'command -v omp claude codex node pnpm herdr'` and `ssh devbox 'bash -lc "command -v omp claude codex"'` —
-the second must print `~/.local/libexec/devbox-agent/omp`, `…/claude` and `…/codex`, the launchers.
+`ssh devbox 'command -v omp claude node pnpm herdr'` and `ssh devbox 'bash -lc "command -v omp claude"'` —
+the second must print `~/.local/libexec/devbox-agent/omp` and `…/claude`, the launchers.
 
 ### `bash: warning: setlocale: LC_CTYPE: cannot change locale (UTF-8)` — why?
 

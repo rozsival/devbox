@@ -36,7 +36,7 @@ devbox_usage() {
   printf "  %s   List the SSH sessions connected to the container\n" "sessions       "
   printf "  %s   Show the container logs (last 100 lines)\n" "logs           "
   printf "  %s   Restart the moshi-hook daemon in place, without touching SSH sessions\n" "hook           "
-  printf "  %s   Update OMP, Claude Code, Codex and moshi-hook in the running container and restart the hook daemon; no rebuild\n" "update         "
+  printf "  %s   Update OMP, Claude Code and moshi-hook in the running container and restart the hook daemon; no rebuild\n" "update         "
   printf "  %s   Print the installed identity public keys and the sshd host-key fingerprint\n" "keys           "
   printf "  %s   The rootless project Docker daemon\n" "docker         "
   printf "  %s   Provision the rootless project Docker daemon (needs sudo)\n" "docker setup   "
@@ -287,7 +287,7 @@ devbox_hook_usage() {
 }
 
 devbox_update_usage() {
-  printf "devbox update - Update OMP, Claude Code, Codex and moshi-hook in the running container and restart the hook daemon; no rebuild\n\n"
+  printf "devbox update - Update OMP, Claude Code and moshi-hook in the running container and restart the hook daemon; no rebuild\n\n"
 
   printf "%s\n" "Usage:"
   printf "  devbox update\n"
@@ -692,7 +692,7 @@ devbox_agent_usage() {
 devbox_agent_install_usage() {
   if [[ -n $long_usage ]]; then
     printf "devbox agent install\n\n"
-    printf "  Install the agent git override on this laptop\n  \n  From home/: the omp, claude and codex launchers, the gh shim, the\n  credential helper, the SSH fence and the read-only rendered agent\n  gitconfigs; the OMP and Claude Code presets where no guardrail exists\n  yet, and the Codex guardrail rules.\n  Idempotent; prints the manual steps that remain.\n\n"
+    printf "  Install the agent git override on this laptop\n  \n  From home/: the omp and claude launchers, the gh shim, the\n  credential helper, the SSH fence and the read-only rendered agent\n  gitconfigs; the OMP and Claude Code presets where no guardrail exists\n  yet.\n  Idempotent; prints the manual steps that remain.\n\n"
   else
     printf "devbox agent install - Install the agent git override on this laptop\n\n"
   fi
@@ -2635,7 +2635,7 @@ doctor_host() {
   # shellcheck disable=SC2016 # the probe list must expand inside the container
   if ! compose exec -T "${SERVICE}" bash -lc '
     status=0
-    for probe in "herdr --version" "omp --version" "claude --version" "codex --version" "node -v" "pnpm -v" "corepack --version" "rustc --version" \
+    for probe in "herdr --version" "omp --version" "claude --version" "node -v" "pnpm -v" "corepack --version" "rustc --version" \
       "cargo --version" "ruby --version" "gh --version" "lazygit --version" "wt --version" "terraform version" \
       "shellcheck --version" "git --version" "docker --version" "docker compose version"; do
       # No pipe into head: a multi-line tool would take SIGPIPE (141) once head
@@ -2656,12 +2656,12 @@ doctor_host() {
     fail 'one or more toolchain probes failed'
   fi
 
-  # The agent git override: `omp`, `claude` and `codex` on the PATH must be the
+  # The agent git override: `omp` and `claude` on the PATH must be the
   # launchers, reached through symlinks. A plain file there is what `omp
   # update` takes over in place - agent sessions then read ~/.gitconfig and
   # reach for SSH keys.
   local agent launcher_state
-  for agent in omp claude codex; do
+  for agent in omp claude; do
     # shellcheck disable=SC2016,SC2018 # the body expands in the container; tr keeps the ASCII state word
     launcher_state="$(compose exec -T -e AGENT="${agent}" "${SERVICE}" bash -lc '
       agent_dir="$HOME/.local/libexec/devbox-agent"
@@ -2679,27 +2679,6 @@ doctor_host() {
     *) fail "agent git override: ${agent} does not resolve to the launcher - run './bin/devbox bootstrap'" ;;
     esac
   done
-
-  # Codex's guardrail is a file bootstrap rewrites on every run, so a stale one
-  # means bootstrap has not run since a deploy. Its sandbox default comes from
-  # the image (container/codex-config.toml): without /etc/codex/config.toml
-  # Codex tries its own bubblewrap sandbox, which this container cannot start.
-  local codex_state
-  # shellcheck disable=SC2016,SC2018 # the body expands in the container; tr keeps the ASCII state word
-  codex_state="$(compose exec -T "${SERVICE}" bash -c '
-    cmp -s /opt/devbox/home/.codex/rules/devbox.rules "$HOME/.codex/rules/devbox.rules" || { echo rules; exit 0; }
-    [[ -e /etc/codex/config.toml ]] || { echo image; exit 0; }
-    echo ok
-  ' 2>/dev/null | tr -cd 'a-z')"
-  case "${codex_state}" in
-  ok) log_success 'Codex guardrail current (~/.codex/rules/devbox.rules) and its sandbox left to the container (/etc/codex/config.toml)' ;;
-  rules)
-    # shellcheck disable=SC2088 # literal ~ in a message
-    fail "~/.codex/rules/devbox.rules is missing or differs from the repo's - run './bin/devbox bootstrap'"
-    ;;
-  image) fail "the image has no /etc/codex/config.toml, so every Codex command fails in its own sandbox - run './bin/devbox rebuild'" ;;
-  *) fail "could not check Codex's guardrail - run './bin/devbox bootstrap'" ;;
-  esac
 
   # The plugin behind the `wt herdr` keybindings, which bootstrap links on every run.
   # shellcheck disable=SC2016,SC2018 # the body expands in the container; tr keeps the state word
@@ -2788,7 +2767,7 @@ doctor_host() {
   local agent_context_out context_line
   if agent_context_out="$(compose exec -T "${SERVICE}" \
     bash /opt/devbox/container/agent-context check devbox /opt/devbox/home 2>&1)"; then
-    log_success 'agent context current (devbox): marker, ~/.config/devbox/agent-context.md, CLAUDE.md import, OMP DEVBOX.md import and skills, ~/.codex/AGENTS.md copy, devbox-runtime skill'
+    log_success 'agent context current (devbox): marker, ~/.config/devbox/agent-context.md, CLAUDE.md import, OMP DEVBOX.md import and skills, devbox-runtime skill'
   else
     while IFS= read -r context_line; do
       [[ -z "${context_line}" ]] || fail "agent context: ${context_line}"
@@ -3318,7 +3297,7 @@ doctor_laptop() {
 
   # -- 4. Agent git override: installed and identical to the templates ---------
   log_info 'agent git override'
-  for agent in omp claude codex; do
+  for agent in omp claude; do
     if resolved="$(command -v "${agent}" 2>/dev/null)" && [[ ${resolved} -ef "${AGENT_DIR}/${agent}-launcher" ]]; then
       log_success "${agent} → ${resolved} → launcher"
     else
@@ -3345,11 +3324,11 @@ doctor_laptop() {
   fi
   stale=()
   for rel in .local/libexec/devbox-agent/agent-launch .local/libexec/devbox-agent/omp-launcher .local/libexec/devbox-agent/claude-launcher \
-    .local/libexec/devbox-agent/codex-launcher .local/libexec/devbox-agent/claude-session-env .local/libexec/devbox-agent/gh \
+    .local/libexec/devbox-agent/claude-session-env .local/libexec/devbox-agent/gh \
     .local/libexec/devbox-agent/fenced/git .local/libexec/devbox-agent/devbox-git-credential \
     .local/libexec/devbox-agent/devbox-git-no-ssh .local/bin/devbox-gh-token .local/bin/mcp-token \
     .local/bin/wt-herdr .local/libexec/herdr-worktrunk/herdr-plugin.toml .local/libexec/herdr-worktrunk/worktrunk.sh \
-    .local/libexec/devbox-identities .codex/rules/devbox.rules; do
+    .local/libexec/devbox-identities; do
     cmp -s "${TEMPLATE_DIR}/${rel}" "${HOME}/${rel}" || stale+=("${HOME}/${rel}")
   done
   git_config_dir="${CONFIG_DIR}/git"
@@ -3391,7 +3370,7 @@ doctor_laptop() {
   if ((${#stale[@]})); then
     fail "differ from the repo templates: ${stale[*]} - run ./bin/devbox agent install"
   else
-    log_success 'launchers, Claude session hook, shim, helper, fence, devbox-identities, mcp-token, wt-herdr, herdr plugin, Codex rules and agent gitconfigs match the repo templates'
+    log_success 'launchers, Claude session hook, shim, helper, fence, devbox-identities, mcp-token, wt-herdr, herdr plugin and agent gitconfigs match the repo templates'
   fi
   herdr_plugin_script="${LIBEXEC_DIR}/herdr-worktrunk/worktrunk.sh"
   if [[ -f ${herdr_plugin_script} ]]; then
@@ -3471,12 +3450,11 @@ doctor_laptop() {
   # Which machine an agent believes it is on comes from these files, not from
   # the launcher alone: the laptop template imported through ~/.claude/CLAUDE.md,
   # which OMP reads through ~/.omp/agent/DEVBOX.md once its config lists that
-  # file in contextFiles.extra, copied with its imports expanded to
-  # ~/.codex/AGENTS.md for Codex, plus the devbox-runtime skill.
+  # file in contextFiles.extra, plus the devbox-runtime skill.
   log_info 'agent context'
   local agent_context_out line
   if agent_context_out="$("${BASH}" "${REPO_ROOT}/container/agent-context" check laptop "${TEMPLATE_DIR}" 2>&1)"; then
-    log_success 'agent context current: ~/.config/devbox/agent-context.md (laptop), imported by ~/.claude/CLAUDE.md, by ~/.omp/agent/DEVBOX.md for OMP, copied to ~/.codex/AGENTS.md, devbox-runtime skill'
+    log_success 'agent context current: ~/.config/devbox/agent-context.md (laptop), imported by ~/.claude/CLAUDE.md, by ~/.omp/agent/DEVBOX.md for OMP, devbox-runtime skill'
   else
     while IFS= read -r line; do
       [[ -z ${line} ]] || fail "agent context: ${line}"
@@ -3747,7 +3725,7 @@ moshi_hook_update() {
 # hooks missing or stale" warning. Its own run, not part of the update: an agent
 # updater can rewrite its config, and a failed moshi-hook update still leaves the
 # current binary able to install. The per-agent "not found, skipped" lines are
-# filtered out - twenty agents, two or three of them here.
+# filtered out - twenty agents, two of them here.
 moshi_hook_install() {
   log_info 'Installing moshi-hook agent hooks...'
   # shellcheck disable=SC2016 # the script body must expand inside the container
@@ -3962,8 +3940,8 @@ devbox_update_command() {
   require_env_file
   require_moshi_hook
   # One failed updater must not cost the others their run, so each failure is
-  # counted and the exit status comes last. `omp`, `claude` and `codex` resolve to
-  # the launchers in a login shell; all three pass `update` through to the real
+  # counted and the exit status comes last. `omp` and `claude` resolve to the
+  # launchers in a login shell; both pass `update` through to the real
   # install (docs/git.md). The agents go first because `moshi-hook install`
   # rewrites hooks into their configs; that install runs whether or not
   # `moshi-hook update` succeeded, since the current binary can still repair the
@@ -3980,12 +3958,6 @@ devbox_update_command() {
   log_info 'Updating Claude Code...'
   if ! compose exec -T "${SERVICE}" bash -lc 'claude update'; then
     log_warn 'claude update failed.'
-    failures=$((failures + 1))
-  fi
-
-  log_info 'Updating Codex...'
-  if ! compose exec -T "${SERVICE}" bash -lc 'codex update'; then
-    log_warn 'codex update failed.'
     failures=$((failures + 1))
   fi
 
@@ -4006,7 +3978,7 @@ devbox_update_command() {
   fi
 
   ((failures == 0)) || log_error "${failures} update(s) failed."
-  log_success 'OMP, Claude Code, Codex and moshi-hook are up to date.'
+  log_success 'OMP, Claude Code and moshi-hook are up to date.'
 
 }
 
@@ -4376,7 +4348,7 @@ devbox_sync_identities_command() {
 
 devbox_agent_install_command() {
 
-  local -r AGENTS=(omp claude codex)
+  local -r AGENTS=(omp claude)
 
   # -- Launchers, credential helper, fence, gh and git shims ---------------------
   # Kept out of ~/.local/bin on purpose: only a launcher adds this directory to
@@ -4384,7 +4356,7 @@ devbox_agent_install_command() {
   # gh, which keeps its OAuth login. fenced/ holds the `git` shim, which restores
   # the fence in an agent child whose environment a tool stripped (fenced/git).
   install -d -m 755 "${AGENT_DIR}" "${AGENT_DIR}/fenced"
-  for tool in omp-launcher claude-launcher codex-launcher claude-session-env gh devbox-git-credential devbox-git-no-ssh fenced/git; do
+  for tool in omp-launcher claude-launcher claude-session-env gh devbox-git-credential devbox-git-no-ssh fenced/git; do
     install -m 755 "${TEMPLATE_DIR}/.local/libexec/devbox-agent/${tool}" "${AGENT_DIR}/${tool}"
   done
   # Sourced by the launchers, claude-session-env and both shims, never run.
@@ -4412,12 +4384,12 @@ devbox_agent_install_command() {
     log_warn "Linking the herdr plugin failed: ${herdr_plugin_out}"
   fi
 
-  # `omp`, `claude` and `codex` must shadow the real binaries, from a directory
-  # holding nothing else: it goes on your PATH ahead of ~/.local/bin, and anything
-  # more in it - the gh shim above all - would shadow your own tools too. Not
-  # ~/.local/bin itself: Claude's native install and Codex's standalone one keep
-  # their own symlinks there and re-point them on every update, which would
-  # silently drop the launcher. Symlinks rather than copies, and no launcher
+  # `omp` and `claude` must shadow the real binaries, from a directory holding
+  # nothing else: it goes on your PATH ahead of ~/.local/bin, and anything more
+  # in it - the gh shim above all - would shadow your own tools too. Not
+  # ~/.local/bin itself: Claude's native install keeps its own symlink there and
+  # re-points it on every update, which would silently drop the launcher.
+  # Symlinks rather than copies, and no launcher
   # script is itself named after its tool: `omp update` resolves its install
   # target by looking `omp` up on the PATH and takes over a plain file it finds
   # there in place - which used to be the launcher. The launchers drop their own
@@ -4579,38 +4551,13 @@ devbox_agent_install_command() {
     esac
   fi
 
-  # The same guardrail for Codex, as execpolicy rules in a file of its own:
-  # Codex loads every *.rules under ~/.codex/rules and the strictest match wins,
-  # so unlike the two above this is never anyone else's file and is rewritten on
-  # every run. The rules the TUI learns from "always allow" go to default.rules
-  # beside it and cannot lift a `forbidden`. The desktop app reads it too.
-  install -d -m 755 "${HOME}/.codex/rules"
-  install -m 644 "${TEMPLATE_DIR}/.codex/rules/devbox.rules" "${HOME}/.codex/rules/devbox.rules"
-
-  # No Codex memories, as OMP (memory.backend: off) and Claude Code
-  # (autoMemoryEnabled: false) have none through their presets: what an agent
-  # should know lives in ~/.claude/CLAUDE.md, not in a store of its own. The
-  # laptop has no Codex system layer to set it in (/etc/codex needs root), so an
-  # enable in ~/.codex/config.toml - the desktop app's Settings toggle writes one
-  # - is removed, leaving Codex's default, off. Only when the effective value is
-  # on: `disable` deletes the key, so an explicit `memories = false` would go too.
-  codex_real="$(real_agent_binary codex)"
-  if [[ -n ${codex_real} ]] && [[ "$("${codex_real}" features list 2>/dev/null | awk '$1 == "memories" { print $NF }')" == true ]]; then
-    if "${codex_real}" features disable memories >/dev/null 2>&1; then
-      log_success 'Turned off Codex memories in ~/.codex/config.toml.'
-    else
-      log_warn "Could not turn off Codex memories; run 'codex features disable memories'."
-    fi
-  fi
-
   # Which machine this is, for every agent session: the laptop template as
   # ~/.config/devbox/agent-context.md, one import line appended to your
   # ~/.claude/CLAUDE.md (Claude Code reads it), ~/.omp/agent/DEVBOX.md importing
-  # that file for OMP (which reads nothing under ~/.claude), a copy of it with
-  # its imports expanded as ~/.codex/AGENTS.md for Codex, and the devbox-runtime
-  # skill; identical leftovers of OMP's migration from ~/.claude are deleted.
-  # What it cannot fix - OMP's own config, a drifted migration copy, a
-  # ~/.codex/AGENTS.md of your own - is listed below.
+  # that file for OMP (which reads nothing under ~/.claude), and the
+  # devbox-runtime skill; identical leftovers of OMP's migration from ~/.claude
+  # are deleted. What it cannot fix - OMP's own config, a drifted migration
+  # copy - is listed below.
   agent_context="${REPO_ROOT}/container/agent-context"
   if agent_context_out="$("${BASH}" "${agent_context}" apply laptop "${TEMPLATE_DIR}" 2>&1)"; then
     [[ -z ${agent_context_out} ]] || while IFS= read -r line; do log_success "${line}"; done <<<"${agent_context_out}"
@@ -4620,7 +4567,7 @@ devbox_agent_install_command() {
   agent_context_problems="$("${BASH}" "${agent_context}" check laptop "${TEMPLATE_DIR}" 2>&1 || true)"
 
   # -- Report ---------------------------------------------------------------------
-  log_success "Installed ${AGENT_DIR}/{agent-launch,omp-launcher,claude-launcher,codex-launcher,claude-session-env,gh,fenced/git,devbox-git-credential,devbox-git-no-ssh}, ${LAUNCHER_DIR}/{omp,claude,codex}→launchers, ${BIN_DIR}/{devbox-gh-token,mcp-token,wt-herdr,devbox-identities→libexec}, ${LIBEXEC_DIR}/devbox-identities, ${GIT_CONFIG_DIR}/agent*.gitconfig (read-only), ~/.codex/rules/devbox.rules"
+  log_success "Installed ${AGENT_DIR}/{agent-launch,omp-launcher,claude-launcher,claude-session-env,gh,fenced/git,devbox-git-credential,devbox-git-no-ssh}, ${LAUNCHER_DIR}/{omp,claude}→launchers, ${BIN_DIR}/{devbox-gh-token,mcp-token,wt-herdr,devbox-identities→libexec}, ${LIBEXEC_DIR}/devbox-identities, ${GIT_CONFIG_DIR}/agent*.gitconfig (read-only)"
   path_fix=${legacy_kept}
   for agent in "${AGENTS[@]}"; do
     real="$(real_agent_binary "${agent}")"

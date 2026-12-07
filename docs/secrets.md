@@ -36,7 +36,6 @@ host. The App keys are on the workstation itself, outside the container ([below]
 | MCP server tokens, one per server        | `~/.config/devbox/secrets.env`                                       | you, `MCP_TOKEN_<NAME>` each ([below](#-mcp-server-tokens))                     |
 | Claude Code login                        | `~/.claude/.credentials.json`                                        | you, once, `/login` in `claude` ([below](#claude-code))                         |
 | OMP login                                | `~/.omp/agent/agent.db`                                              | you, once, `/login` in `omp` ([below](#omp))                                    |
-| Codex login                              | `~/.codex/auth.json`                                                 | you, once, `codex login --device-auth` ([below](#codex))                        |
 | Model API keys (optional)                | `~/.config/devbox/secrets.env`                                       | you, only for providers you use by key                                          |
 | GitHub App id, one per identity          | `app-id` in the directory the identity's `app` field names           | you, one line ([Git](git.md#devbox-git-credential))                             |
 | GitHub App private key, one per identity | the workstation's `/etc/devbox-broker/keys/<slug>.cred`, encrypted   | you, `sudo ./bin/devbox broker key <slug>` ([below](#-github-app-token-broker)) |
@@ -55,7 +54,7 @@ the OMP login.
 | 1   | Set identity public keys | `pubkey` and `signing_pubkey` per identity in `identities.conf` — see [Git Identities](git.md#-signing)                                                                                                                         |
 | 2   | Fill `secrets.env`       | A read-only `GH_TOKEN_<SLUG>` per identity ([permissions](#permissions-per-token)), an `MCP_TOKEN_<NAME>` per MCP server that takes a bearer token; model API keys only if you use any                                          |
 | 3   | Set up the GitHub Apps   | Every identity's `app` directory gets its `app-id`; on the workstation `sudo ./bin/devbox broker setup` once, then `broker key <slug>` per identity ([broker](#-github-app-token-broker)) — until then its agents can only read |
-| 4   | Log the agents in        | `/login` once in `omp` and once in `claude`, `codex login --device-auth` once — see [Agent logins](#-agent-logins)                                                                                                              |
+| 4   | Log the agents in        | `/login` once in `omp` and once in `claude` — see [Agent logins](#-agent-logins)                                                                                                                                                |
 
 ---
 
@@ -138,7 +137,7 @@ variable.
 
 ### Agent sessions use the App
 
-In an agent session (`GIT_CONFIG_GLOBAL` points at `agent.gitconfig`, which only the `claude`/`omp`/`codex` launchers
+In an agent session (`GIT_CONFIG_GLOBAL` points at `agent.gitconfig`, which only the `claude`/`omp` launchers
 set), a command about **one repository** uses that repository's App installation token from
 `devbox-git-credential token <owner>/<repo>` — the same token agent git pushes with, so PRs and comments carry the bot
 author like the commits do.
@@ -253,7 +252,7 @@ as the agents' MCP config spells it, upper-cased, every character outside `A-Z0-
 
 No agent config file and no agent environment holds the token. Each agent's entry for the server runs
 `~/.local/bin/mcp-token` at connect time instead, which reads the one variable from the file by name — it never sources
-the file — and prints the header: `{"Authorization":"Bearer <token>"}` for Claude Code and Codex, `Bearer <token>` with
+the file — and prints the header: `{"Authorization":"Bearer <token>"}` for Claude Code, `Bearer <token>` with
 `--raw` for OMP. The value in the file is the bare token, without `Bearer `; one holding whitespace, a quote, a
 backslash or a control character is refused, since it would break the header. Single-quote one holding `$`, `~` or
 another character a shell would expand: the helper refuses what a shell sourcing the file would read differently. Errors
@@ -296,18 +295,6 @@ only for a provider you deliberately use by key.
 
 Already logged in on the laptop? Copy that login over instead: `omp auth export | ssh devbox omp auth import -`. It
 carries every credential the laptop's OMP holds, API keys included, so the Devbox then holds all of them.
-
-### Codex
-
-Codex runs on the ChatGPT subscription. Its default login opens a browser callback on `localhost`, which the container
-cannot receive, so use device-code sign-in: allow it once in ChatGPT's security settings, then run
-`codex login --device-auth` in a pane and enter the printed code in a laptop browser. The credentials land in
-`~/.codex/auth.json` on the bind mount, plaintext like Claude's; `bootstrap` lists the login as outstanding until that
-file exists.
-
-`codex-launcher` unsets `OPENAI_API_KEY` and `CODEX_API_KEY` for Codex's process tree: Codex would otherwise bill such a
-key instead of the subscription. A `codex` started by absolute path, bypassing the launcher, would see it. A project's
-own LLM calls take their key from that project's `.env`, not from `secrets.env`.
 
 ---
 
@@ -575,7 +562,7 @@ _"… by **personal access token**"_ is the read-only PAT — the App is not ins
 ### Does OMP see my keys in plaintext?
 
 `~/.omp/agent/config.yml` sets `secrets: { enabled: true }`, which obfuscates environment secrets before they reach a
-provider. Neither the Claude Code preset nor the Codex setup has such a setting.
+provider. The Claude Code preset has no such setting.
 
 ### How do I rotate a leaked key?
 

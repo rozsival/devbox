@@ -16,7 +16,7 @@ moshi_hook_update() {
 # hooks missing or stale" warning. Its own run, not part of the update: an agent
 # updater can rewrite its config, and a failed moshi-hook update still leaves the
 # current binary able to install. The per-agent "not found, skipped" lines are
-# filtered out - twenty agents, two or three of them here.
+# filtered out - twenty agents, two of them here.
 moshi_hook_install() {
   log_info 'Installing moshi-hook agent hooks...'
   # shellcheck disable=SC2016 # the script body must expand inside the container
