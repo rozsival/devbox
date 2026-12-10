@@ -401,8 +401,9 @@ within the hour; suspending the App's installation stops them sooner.
 A token request may narrow itself: `devbox-git-credential mint owner/repo '<permissions-json>'` sends `permissions` in
 the broker's `token` request, the broker validates it (1–32 names, each `read`, `write` or `admin`) and passes it to
 GitHub's access-token request, and the journal line records it (`permissions=contents:read,issues:write`). The reply
-carries the permissions GitHub granted, and the helper fails unless they lie within the request — a broker that predates
-the field ignores it and mints the whole set, which this check turns into an error rather than a wider token. It can only
+carries the permissions GitHub granted, and the helper fails unless they lie within the request (`metadata: read`, which
+GitHub adds to every narrowed token, aside) — a broker that predates the field ignores it and mints the whole set, which
+this check turns into an error rather than a wider token. It can only
 narrow — GitHub refuses a permission the installation does not hold — so it changes nothing about who may ask. Possible
 later, not built: a per-identity owner/repository allowlist and a permission _ceiling_ as optional `apps.conf` fields,
 which, unlike the request's narrowing, an agent could not choose to leave out.
