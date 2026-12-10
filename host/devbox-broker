@@ -15,10 +15,17 @@
 # One JSON line in, one JSON line out:
 #
 #   {"v":1,"op":"token","candidates":["work","personal"],"owner":"o","repo":"r"}
-#     -> {"ok":true,"slug":"work","token":"ghs_...","expires_at":<epoch>}
+#     -> {"ok":true,"slug":"work","token":"ghs_...","expires_at":<epoch>,"permissions":{...}}
+#        `permissions` is what GitHub granted, so a client that narrowed can
+#        confirm it (an older broker ignored the field and minted the whole set)
 #     -> {"ok":true,"none":true}       no candidate's App is installed there
 #     -> {"ok":false,"error":"..."}    anything else; the client fails closed
-#   {"v":1,"op":"explain",...same fields}
+#   {"v":1,"op":"token",...same fields,"permissions":{"contents":"read","issues":"write"}}
+#     -> as above, the token narrowed to those permissions. Optional, `token`
+#        only, 1-32 entries of `read`/`write`/`admin`. It can only narrow:
+#        GitHub refuses (422) a permission the installation does not hold, so
+#        the request never widens what the App was granted
+#   {"v":1,"op":"explain",...same fields as the first token request}
 #     -> {"ok":true,"slug":"work","installation":<id>}, none, or an error
 #   {"v":1,"op":"status"}
 #     -> {"ok":true,"apps":[{"slug":"work","app_id":"123","api":"https://...","key":true}]}
@@ -37,7 +44,8 @@
 #
 # Same signing as the laptop's devbox-git-credential: RS256 through openssl,
 # the bearer handed to curl on stdin, never argv. Tokens are always restricted
-# to the one repository asked about. Nothing secret is ever logged.
+# to the one repository asked about, and to the requested permissions when the
+# request names some. Nothing secret is ever logged.
 set -euo pipefail
 export LC_ALL=C
 umask 077
@@ -57,7 +65,7 @@ readonly MAX_CANDIDATES=8
 # exports. Both only for the log.
 conn="${1:-}"
 started="$(date +%s)"
-op='' owner='' repo='' slug='' candidates_logged='' replied=false
+op='' owner='' repo='' slug='' candidates_logged='' permissions='' replied=false
 
 # Only characters that cannot forge a second log line or field; the error text,
 # last on the line and quoted, keeps its spaces.
@@ -66,12 +74,18 @@ clean() {
 }
 
 # One line per request: `outcome` is token, none, installation, ok or error.
+# `permissions` is the narrowing a token request asked for, `-` for the
+# installation's whole set.
 log_request() {
-  local error=''
+  local error='' permissions_logged='-'
   [[ -z ${2:-} ]] || error=" error=\"$(printf '%s' "$2" | tr -c 'A-Za-z0-9._,/@:+=() '"'"'-' '?')\""
-  printf 'op=%s repo=%s candidates=%s slug=%s outcome=%s conn=%s cookie=%s%s\n' \
+  [[ -z ${permissions} ]] ||
+    permissions_logged="$(jq -r 'to_entries | map("\(.key):\(.value)") | join(",")' <<<"${permissions}" 2>/dev/null)" ||
+    permissions_logged='?'
+  printf 'op=%s repo=%s candidates=%s slug=%s permissions=%s outcome=%s conn=%s cookie=%s%s\n' \
     "$(clean "${op:--}")" "$(clean "${owner:+${owner}/${repo}}")" "$(clean "${candidates_logged:--}")" \
-    "$(clean "${slug:--}")" "$1" "$(clean "${conn:--}")" "$(clean "${SO_COOKIE:--}")" "${error}" >&2
+    "$(clean "${slug:--}")" "$(clean "${permissions_logged}")" "$1" "$(clean "${conn:--}")" \
+    "$(clean "${SO_COOKIE:--}")" "${error}" >&2
 }
 
 # Every path ends in exactly one reply and one log line.
@@ -175,22 +189,32 @@ IFS= read -r -t "${READ_TIMEOUT}" -n "$((MAX_REQUEST + 1))" line || status=$?
 
 # One jq pass: an object, protocol version 1, string fields free of control
 # characters (a newline would split the fields below), candidates a list of
-# strings. Each field on its own line; candidates space-joined.
+# strings, permissions absent or an object of 1-32 lowercase names mapped to
+# read, write or admin (re-serialised compact, so one line). Each field on its
+# own line; candidates space-joined.
 fields="$(jq -r '
   def field: if . == null then ""
     elif type == "string" and ((explode | any(. < 32 or . == 127)) | not) then .
     else error("bad field") end;
+  def permissions: if . == null then ""
+    elif type == "object" and length > 0 and length <= 32
+      and all(keys[]; test("^[a-z_]{1,64}$"))
+      and all(.[]; . == "read" or . == "write" or . == "admin") then tojson
+    else error("bad permissions") end;
   if type != "object" or .v != 1 then error("bad request") else . end
   | (.op | field), (.owner | field), (.repo | field),
-    ((.candidates // []) | if type == "array" then map(field) | join(" ") else error("bad candidates") end)
-' <<<"${line}" 2>/dev/null)" || fail 'malformed request - one JSON object per line, "v":1'
+    ((.candidates // []) | if type == "array" then map(field) | join(" ") else error("bad candidates") end),
+    (.permissions | permissions)
+' <<<"${line}" 2>/dev/null)" ||
+  fail 'malformed request - one JSON object per line, "v":1, permissions an object of read/write/admin'
 # $(...) dropped the trailing empty fields, so a read may meet the end.
-op='' owner='' repo='' requested=''
+op='' owner='' repo='' requested='' permissions=''
 {
   IFS= read -r op || true
   IFS= read -r owner || true
   IFS= read -r repo || true
   IFS= read -r requested || true
+  IFS= read -r permissions || true
 } <<<"${fields}"
 
 case "${op}" in
@@ -201,6 +225,10 @@ token | explain | status) ;;
   fail "unknown op '$(clean "${bad_op}")'"
   ;;
 esac
+
+# Narrowing is a property of a minted token; anywhere else it would be ignored,
+# so it is refused rather than silently dropped.
+[[ -z ${permissions} || ${op} == token ]] || fail "permissions apply to the token op only"
 
 load_apps
 
@@ -280,7 +308,8 @@ if [[ ${op} == explain ]]; then
 fi
 
 api POST "${app_api[${slug}]}/app/installations/${installation}/access_tokens" "${jwt}" \
-  "$(jq -cn --arg repo "${repo}" '{repositories: [$repo]}')"
+  "$(jq -cn --arg repo "${repo}" --argjson permissions "${permissions:-null}" \
+    '{repositories: [$repo]} + (if $permissions == null then {} else {permissions: $permissions} end)')"
 [[ ${http_code} == 201 ]] ||
   fail "minting an installation token for ${repo} as ${slug} failed with HTTP ${http_code}: $(github_message)"
 token="$(jq -r '.token // empty' <<<"${body}" 2>/dev/null)" || token=''
@@ -292,5 +321,11 @@ token="$(jq -r '.token // empty' <<<"${body}" 2>/dev/null)" || token=''
   fail "minting an installation token for ${repo} as ${slug} returned a token with unexpected characters"
 expires="$(jq -r '.expires_at // empty | fromdateiso8601? // empty' <<<"${body}" 2>/dev/null)" || expires=''
 [[ ${expires} =~ ^[0-9]+$ ]] || expires=$(($(date +%s) + 3600))
+# What GitHub granted, relayed so a client that asked for a narrowing can
+# confirm it: a broker predating `permissions` ignored the field and minted the
+# whole set, and only this answer tells the two apart.
+granted="$(jq -c '.permissions | objects' <<<"${body}" 2>/dev/null)" || granted=''
 reply token "$(jq -cn --arg slug "${slug}" --arg token "${token}" --argjson expires "${expires}" \
-  '{ok: true, slug: $slug, token: $token, expires_at: $expires}')"
+  --argjson granted "${granted:-null}" \
+  '{ok: true, slug: $slug, token: $token, expires_at: $expires}
+    + (if $granted == null then {} else {permissions: $granted} end)')"
