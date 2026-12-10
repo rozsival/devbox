@@ -320,7 +320,7 @@ The App private keys never enter the Devbox. A small broker on the workstation h
 | Changes                                                                                                                                               | Does not change                                                                                                                                                                                                                       |
 | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | No key to steal: nothing in the container can read it, so a compromise yields tokens that expire within the hour, not a key valid until you revoke it | **Live authority.** Anything running as uid/gid 1001 — every agent, a project container that bind-mounts the socket, dev's own processes on the host — can still ask for a token for any repository an App is installed on, as before |
-| Minting can be cut off on the host: `sudo systemctl stop devbox-broker.socket`, without touching the Devbox                                           | **Token scope.** Each token is still restricted to one repository, valid one hour, with the installation's whole permission set ([Each identity's App](#each-identitys-app))                                                          |
+| Minting can be cut off on the host: `sudo systemctl stop devbox-broker.socket`, without touching the Devbox                                           | **Token scope.** Each token is still restricted to one repository, valid one hour, with the installation's whole permission set unless the request narrows it ([Each identity's App](#each-identitys-app))                            |
 | Every request is logged in the host's journal, which the Devbox cannot edit: `journalctl -t devbox-broker`                                            | **Attribution.** The log names the operation, repository, identity and outcome, plus the socket cookie and connection instance systemd provides — it cannot tell one agent from another, since they all run as the same uid           |
 
 ### Setup
@@ -398,9 +398,14 @@ cached (up to 30 minutes). `sudo rm /etc/devbox-broker/keys/<slug>.cred` followe
 drops one identity, whose agents fall back to the read-only PAT. Neither revokes a token already minted: those expire
 within the hour; suspending the App's installation stops them sooner.
 
-Possible later, not built: a per-identity owner/repository allowlist and a permission ceiling (the access-token
-request's `permissions`) as optional `apps.conf` fields. Without them the broker mints exactly what the helper minted
-before.
+A token request may narrow itself: `devbox-git-credential mint owner/repo '<permissions-json>'` sends `permissions` in
+the broker's `token` request, the broker validates it (1–32 names, each `read`, `write` or `admin`) and passes it to
+GitHub's access-token request, and the journal line records it (`permissions=contents:read,issues:write`). The reply
+carries the permissions GitHub granted, and the helper fails unless they lie within the request — a broker that predates
+the field ignores it and mints the whole set, which this check turns into an error rather than a wider token. It can only
+narrow — GitHub refuses a permission the installation does not hold — so it changes nothing about who may ask. Possible
+later, not built: a per-identity owner/repository allowlist and a permission _ceiling_ as optional `apps.conf` fields,
+which, unlike the request's narrowing, an agent could not choose to leave out.
 
 ---
 

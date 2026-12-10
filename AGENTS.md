@@ -243,7 +243,11 @@ guardrail and the agent context on both machines; list them in that order in doc
     "explain"|"status",...}`) through `socat` to `/run/devbox-broker/broker.sock` and treats a missing socket, a
     timeout or a garbled reply as an error, never as "no App", so agent git over HTTPS fails closed (cached answers
     aside) while the broker is down; on the laptop it signs the App JWT itself from `<app>/app.pem`, as before.
-    `devbox-git-credential status` (Devbox only) relays the broker's per-identity key report. The helper caches App answers per
+    `devbox-git-credential status` (Devbox only) relays the broker's per-identity key report. `devbox-git-credential
+    mint owner/repo [permissions-json] [dir]` is the one uncached path, on both machines: a fresh `<slug> <token>`,
+    optionally narrowed to a permission set (the broker request's `permissions`), for a caller that holds several
+    differently scoped tokens for one repository and caches them itself - never written to the cache, which is keyed
+    by repository alone and would then answer a later git push with the narrowed token. The helper caches App answers per
     repository on tmpfs (`devbox-agent-<uid>/`, never under `$HOME`) because a mint is two API round trips;
     a failure is never cached. Nothing exports `GH_TOKEN`; `gh auth
   login` is rejected by design (`docs/secrets.md`). `devbox-agent/fenced/` holds the `git` shim and is on an
@@ -275,7 +279,9 @@ guardrail and the agent context on both machines; list them in that order in doc
   `/etc/devbox-broker/apps.conf` (`<slug> <app-id> <api-url>`, root-owned, the API URL pinned there - never taken from
   the request) asks `GET /repos/{o}/{r}/installation` with an RS256 JWT signed from `$CREDENTIALS_DIRECTORY/<slug>.pem`
   (`LoadCredentialEncrypted=`, one line per `keys/<slug>.cred` that exists, since a missing file fails every
-  instance), then mints a token restricted to that one repository; answers `{ok:true,none:true}` when no App is
+  instance), then mints a token restricted to that one repository - and, when a `token` request carries `permissions`
+  (1-32 names, each `read`/`write`/`admin`; refused on any other op), to those, which can only narrow, GitHub refusing
+  a permission the installation lacks; answers `{ok:true,none:true}` when no App is
   installed and `{ok:false,error}` otherwise, always exit 0, logging one line per request without any secret. It moves
   key custody (keys unreadable from the container, minting cut off on the host, every mint logged where an agent cannot
   edit it), never authority: anything running as uid 1001 can still mint for any repository an App is installed on
