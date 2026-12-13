@@ -18,21 +18,25 @@
 | ShellCheck   | `.shellcheckrc`                                  | Lints the shell files and the assembled `bin/devbox`                                |
 | bash         | >= 4.2 (`brew install bash` on macOS)            | Runs `bin/devbox` on both machines; macOS `/bin/bash` 3.2 is refused                |
 | Prettier     | `.prettierrc.yml`, pinned in `mise.toml`         | Markdown and YAML formatting (`AGENTS.md` excluded)                                 |
-| Make         | `Makefile`                                       | `build`, `fmt`, `lint`, `check`; `make` alone lists them                            |
+| Make         | `Makefile`                                       | `build`, `fmt`, `lint`, `test`, `check`; `make` alone lists them                    |
 | Docker       | Compose v2 on the workstation                    | Builds and runs the container                                                       |
 | EditorConfig | `.editorconfig`                                  | LF, 2-space indent, final newline, 120-column lines                                 |
 
 ```bash
 make build   # regenerate bin/devbox from cli/ and agent guardrails from guardrails/spec.json
 make fmt     # shfmt the shell files, prettier the Markdown and YAML
-make check   # format check, shellcheck, bash 3.2 parse of the laptop scripts, generated files match source
+make test    # run the automated test suite in tests/
+make check   # format check, shellcheck, bash 3.2 parse, generated files match source, test suite
 ```
 
 `make` runs on the laptop: shfmt, shellcheck and bashly from Homebrew, prettier through `mise exec`, which installs the
 pinned version on first use (run `mise trust` once in the repo). The workstation has none of them; the container has
-only `shellcheck`, pinned in the `Dockerfile`.
-There is no CI and no test suite: `make check` proves the source, and a change is proven on the workstation with
-`./bin/devbox doctor` and on the laptop with `./bin/devbox doctor laptop`.
+only `shellcheck`, pinned in the `Dockerfile`. There is no CI: `make check` proves the source and runs the
+zero-dependency Bash test suite under `tests/` (`./tests/run.sh` — laptop-side scripts executed under `/bin/bash` to
+verify macOS bash 3.2 compatibility at runtime, the host token broker under `bash` >= 4.2, all hermetic with mocked
+external tools and throwaway `HOME`), and live changes are proven on the workstation with `./bin/devbox doctor` and on
+the laptop with `./bin/devbox doctor laptop`. `tests/` stays outside `cli/commands/deploy.sh`'s allowlist, so it never
+ships to the workstation.
 
 ## 📝 Rules
 
@@ -121,6 +125,7 @@ stays in `AGENTS.md` or a skill.
 
 ### How do I test a change before committing it?
 
-`./bin/devbox deploy <workstation> --start`, then `./bin/devbox doctor` on the workstation and `./bin/devbox doctor
-laptop` on the laptop for laptop-side changes. `deploy` syncs the working tree of the runtime paths, so nothing needs
-committing first; docs and skills never reach the workstation.
+Run `make check` (or `make test` for just the automated test suite under `tests/`), then
+`./bin/devbox deploy <workstation> --start` followed by `./bin/devbox doctor` on the workstation and
+`./bin/devbox doctor laptop` on the laptop for laptop-side changes. `deploy` syncs the working tree of the runtime
+paths, so nothing needs committing first; docs, skills and `tests/` never reach the workstation.
