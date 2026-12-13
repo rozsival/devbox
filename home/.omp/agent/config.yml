@@ -90,6 +90,7 @@ commit:
 # nothing broader than the scoped PATs and App keys exists. These rules catch
 # the obvious reach past that: the human GitHub login, the keychain, the vault,
 # cloud consoles, and history or data destruction.
+# Generated from guardrails/spec.json by `make build` - edit that file, not this block.
 bash:
   patterns:
     # The human GitHub login. The agent's `gh` is the shim's scoped token; these
@@ -189,6 +190,25 @@ bash:
       approval: prompt
     - match: '*terraform destroy*'
       approval: deny
+    # History and data destruction. --force-with-lease is deliberately left
+    # alone: every force pattern needs a space right after --force/-f.
+    - match: '* --no-verify*'
+      approval: deny
+    - match: 'git push --force *'
+      approval: deny
+    - match: 'git push * --force *'
+      approval: deny
+    - match: 'git push -f *'
+      approval: deny
+    - match: 'git push * -f *'
+      approval: deny
+    - match: '*docker system prune*'
+      approval: deny
+    - match: '*docker volume rm*'
+      approval: deny
+    # No `rm -rf` rules: `rm -rf /*` and `rm -rf ~*` would also match every
+    # absolute or home path (`rm -rf ~/projects/app/node_modules`), and bash's
+    # built-in critical check already forces a prompt for `rm -rf /`.
     # Vercel and Neon: reads (list, inspect, logs, env ls, `api` GETs) stay with
     # the session's mode; anything that writes, deploys, spends, links, logs
     # in or hands out a secret prompts. Every rule starts with `*`, so the
@@ -344,23 +364,11 @@ bash:
       approval: deny
     - match: '*neon@* projects delete*'
       approval: deny
-    - match: '*neonctl projects delete*'
-      approval: deny
-    - match: '*neonctl * projects delete*'
-      approval: deny
-    - match: '*neonctl@* projects delete*'
-      approval: deny
     - match: '*neon project delete*'
       approval: deny
     - match: '*neon * project delete*'
       approval: deny
     - match: '*neon@* project delete*'
-      approval: deny
-    - match: '*neonctl project delete*'
-      approval: deny
-    - match: '*neonctl * project delete*'
-      approval: deny
-    - match: '*neonctl@* project delete*'
       approval: deny
     - match: '*neon api-keys create*'
       approval: deny
@@ -368,23 +376,11 @@ bash:
       approval: deny
     - match: '*neon@* api-keys create*'
       approval: deny
-    - match: '*neonctl api-keys create*'
-      approval: deny
-    - match: '*neonctl * api-keys create*'
-      approval: deny
-    - match: '*neonctl@* api-keys create*'
-      approval: deny
     - match: '*neon api-key create*'
       approval: deny
     - match: '*neon * api-key create*'
       approval: deny
     - match: '*neon@* api-key create*'
-      approval: deny
-    - match: '*neonctl api-key create*'
-      approval: deny
-    - match: '*neonctl * api-key create*'
-      approval: deny
-    - match: '*neonctl@* api-key create*'
       approval: deny
     - match: '*neon api *-X DELETE*'
       approval: deny
@@ -392,23 +388,11 @@ bash:
       approval: deny
     - match: '*neon@* api *-X DELETE*'
       approval: deny
-    - match: '*neonctl api *-X DELETE*'
-      approval: deny
-    - match: '*neonctl * api *-X DELETE*'
-      approval: deny
-    - match: '*neonctl@* api *-X DELETE*'
-      approval: deny
     - match: '*neon api *-XDELETE*'
       approval: deny
     - match: '*neon * api *-XDELETE*'
       approval: deny
     - match: '*neon@* api *-XDELETE*'
-      approval: deny
-    - match: '*neonctl api *-XDELETE*'
-      approval: deny
-    - match: '*neonctl * api *-XDELETE*'
-      approval: deny
-    - match: '*neonctl@* api *-XDELETE*'
       approval: deny
     - match: '*neon api *--method DELETE*'
       approval: deny
@@ -416,17 +400,53 @@ bash:
       approval: deny
     - match: '*neon@* api *--method DELETE*'
       approval: deny
-    - match: '*neonctl api *--method DELETE*'
-      approval: deny
-    - match: '*neonctl * api *--method DELETE*'
-      approval: deny
-    - match: '*neonctl@* api *--method DELETE*'
-      approval: deny
     - match: '*neon api *--method=DELETE*'
       approval: deny
     - match: '*neon * api *--method=DELETE*'
       approval: deny
     - match: '*neon@* api *--method=DELETE*'
+      approval: deny
+    - match: '*neonctl projects delete*'
+      approval: deny
+    - match: '*neonctl * projects delete*'
+      approval: deny
+    - match: '*neonctl@* projects delete*'
+      approval: deny
+    - match: '*neonctl project delete*'
+      approval: deny
+    - match: '*neonctl * project delete*'
+      approval: deny
+    - match: '*neonctl@* project delete*'
+      approval: deny
+    - match: '*neonctl api-keys create*'
+      approval: deny
+    - match: '*neonctl * api-keys create*'
+      approval: deny
+    - match: '*neonctl@* api-keys create*'
+      approval: deny
+    - match: '*neonctl api-key create*'
+      approval: deny
+    - match: '*neonctl * api-key create*'
+      approval: deny
+    - match: '*neonctl@* api-key create*'
+      approval: deny
+    - match: '*neonctl api *-X DELETE*'
+      approval: deny
+    - match: '*neonctl * api *-X DELETE*'
+      approval: deny
+    - match: '*neonctl@* api *-X DELETE*'
+      approval: deny
+    - match: '*neonctl api *-XDELETE*'
+      approval: deny
+    - match: '*neonctl * api *-XDELETE*'
+      approval: deny
+    - match: '*neonctl@* api *-XDELETE*'
+      approval: deny
+    - match: '*neonctl api *--method DELETE*'
+      approval: deny
+    - match: '*neonctl * api *--method DELETE*'
+      approval: deny
+    - match: '*neonctl@* api *--method DELETE*'
       approval: deny
     - match: '*neonctl api *--method=DELETE*'
       approval: deny
@@ -1289,416 +1309,397 @@ bash:
     # pull` hand the database password to the session; `auth` is `login`.
     - match: '*neon@*'
       approval: prompt
-    - match: '*neonctl@*'
-      approval: prompt
     - match: '*neon accept*'
       approval: prompt
     - match: '*neon * accept*'
-      approval: prompt
-    - match: '*neonctl accept*'
-      approval: prompt
-    - match: '*neonctl * accept*'
       approval: prompt
     - match: '*neon add*'
       approval: prompt
     - match: '*neon * add*'
       approval: prompt
-    - match: '*neonctl add*'
-      approval: prompt
-    - match: '*neonctl * add*'
-      approval: prompt
     - match: '*neon allow-localhost*'
       approval: prompt
     - match: '*neon * allow-localhost*'
-      approval: prompt
-    - match: '*neonctl allow-localhost*'
-      approval: prompt
-    - match: '*neonctl * allow-localhost*'
       approval: prompt
     - match: '*neon apply*'
       approval: prompt
     - match: '*neon * apply*'
       approval: prompt
-    - match: '*neonctl apply*'
-      approval: prompt
-    - match: '*neonctl * apply*'
-      approval: prompt
     - match: '*neon assign*'
       approval: prompt
     - match: '*neon * assign*'
-      approval: prompt
-    - match: '*neonctl assign*'
-      approval: prompt
-    - match: '*neonctl * assign*'
       approval: prompt
     - match: '*neon auth*'
       approval: prompt
     - match: '*neon * auth*'
       approval: prompt
-    - match: '*neonctl auth*'
-      approval: prompt
-    - match: '*neonctl * auth*'
-      approval: prompt
     - match: '*neon bootstrap*'
       approval: prompt
     - match: '*neon * bootstrap*'
-      approval: prompt
-    - match: '*neonctl bootstrap*'
-      approval: prompt
-    - match: '*neonctl * bootstrap*'
       approval: prompt
     - match: '*neon cleanup*'
       approval: prompt
     - match: '*neon * cleanup*'
       approval: prompt
-    - match: '*neonctl cleanup*'
-      approval: prompt
-    - match: '*neonctl * cleanup*'
-      approval: prompt
     - match: '*neon connection-string*'
       approval: prompt
     - match: '*neon * connection-string*'
-      approval: prompt
-    - match: '*neonctl connection-string*'
-      approval: prompt
-    - match: '*neonctl * connection-string*'
       approval: prompt
     - match: '*neon create*'
       approval: prompt
     - match: '*neon * create*'
       approval: prompt
-    - match: '*neonctl create*'
-      approval: prompt
-    - match: '*neonctl * create*'
-      approval: prompt
     - match: '*neon cs*'
       approval: prompt
     - match: '*neon * cs*'
-      approval: prompt
-    - match: '*neonctl cs*'
-      approval: prompt
-    - match: '*neonctl * cs*'
       approval: prompt
     - match: '*neon delete*'
       approval: prompt
     - match: '*neon * delete*'
       approval: prompt
-    - match: '*neonctl delete*'
-      approval: prompt
-    - match: '*neonctl * delete*'
-      approval: prompt
     - match: '*neon deploy*'
       approval: prompt
     - match: '*neon * deploy*'
-      approval: prompt
-    - match: '*neonctl deploy*'
-      approval: prompt
-    - match: '*neonctl * deploy*'
       approval: prompt
     - match: '*neon disable*'
       approval: prompt
     - match: '*neon * disable*'
       approval: prompt
-    - match: '*neonctl disable*'
-      approval: prompt
-    - match: '*neonctl * disable*'
-      approval: prompt
     - match: '*neon enable*'
       approval: prompt
     - match: '*neon * enable*'
-      approval: prompt
-    - match: '*neonctl enable*'
-      approval: prompt
-    - match: '*neonctl * enable*'
       approval: prompt
     - match: '*neon finalize*'
       approval: prompt
     - match: '*neon * finalize*'
       approval: prompt
-    - match: '*neonctl finalize*'
-      approval: prompt
-    - match: '*neonctl * finalize*'
-      approval: prompt
     - match: '*neon init*'
       approval: prompt
     - match: '*neon * init*'
-      approval: prompt
-    - match: '*neonctl init*'
-      approval: prompt
-    - match: '*neonctl * init*'
       approval: prompt
     - match: '*neon install*'
       approval: prompt
     - match: '*neon * install*'
       approval: prompt
-    - match: '*neonctl install*'
-      approval: prompt
-    - match: '*neonctl * install*'
-      approval: prompt
     - match: '*neon link*'
       approval: prompt
     - match: '*neon * link*'
-      approval: prompt
-    - match: '*neonctl link*'
-      approval: prompt
-    - match: '*neonctl * link*'
       approval: prompt
     - match: '*neon login*'
       approval: prompt
     - match: '*neon * login*'
       approval: prompt
-    - match: '*neonctl login*'
-      approval: prompt
-    - match: '*neonctl * login*'
-      approval: prompt
     - match: '*neon mcp*'
       approval: prompt
     - match: '*neon * mcp*'
-      approval: prompt
-    - match: '*neonctl mcp*'
-      approval: prompt
-    - match: '*neonctl * mcp*'
       approval: prompt
     - match: '*neon plugins*'
       approval: prompt
     - match: '*neon * plugins*'
       approval: prompt
-    - match: '*neonctl plugins*'
-      approval: prompt
-    - match: '*neonctl * plugins*'
-      approval: prompt
     - match: '*neon psql*'
       approval: prompt
     - match: '*neon * psql*'
-      approval: prompt
-    - match: '*neonctl psql*'
-      approval: prompt
-    - match: '*neonctl * psql*'
       approval: prompt
     - match: '*neon pull*'
       approval: prompt
     - match: '*neon * pull*'
       approval: prompt
-    - match: '*neonctl pull*'
-      approval: prompt
-    - match: '*neonctl * pull*'
-      approval: prompt
     - match: '*neon put*'
       approval: prompt
     - match: '*neon * put*'
-      approval: prompt
-    - match: '*neonctl put*'
-      approval: prompt
-    - match: '*neonctl * put*'
       approval: prompt
     - match: '*neon recover*'
       approval: prompt
     - match: '*neon * recover*'
       approval: prompt
-    - match: '*neonctl recover*'
-      approval: prompt
-    - match: '*neonctl * recover*'
-      approval: prompt
     - match: '*neon refresh-schema*'
       approval: prompt
     - match: '*neon * refresh-schema*'
-      approval: prompt
-    - match: '*neonctl refresh-schema*'
-      approval: prompt
-    - match: '*neonctl * refresh-schema*'
       approval: prompt
     - match: '*neon register*'
       approval: prompt
     - match: '*neon * register*'
       approval: prompt
-    - match: '*neonctl register*'
-      approval: prompt
-    - match: '*neonctl * register*'
-      approval: prompt
     - match: '*neon remove*'
       approval: prompt
     - match: '*neon * remove*'
-      approval: prompt
-    - match: '*neonctl remove*'
-      approval: prompt
-    - match: '*neonctl * remove*'
       approval: prompt
     - match: '*neon rename*'
       approval: prompt
     - match: '*neon * rename*'
       approval: prompt
-    - match: '*neonctl rename*'
-      approval: prompt
-    - match: '*neonctl * rename*'
-      approval: prompt
     - match: '*neon reset*'
       approval: prompt
     - match: '*neon * reset*'
-      approval: prompt
-    - match: '*neonctl reset*'
-      approval: prompt
-    - match: '*neonctl * reset*'
       approval: prompt
     - match: '*neon restore*'
       approval: prompt
     - match: '*neon * restore*'
       approval: prompt
-    - match: '*neonctl restore*'
-      approval: prompt
-    - match: '*neonctl * restore*'
-      approval: prompt
     - match: '*neon restrict*'
       approval: prompt
     - match: '*neon * restrict*'
-      approval: prompt
-    - match: '*neonctl restrict*'
-      approval: prompt
-    - match: '*neonctl * restrict*'
       approval: prompt
     - match: '*neon reveal*'
       approval: prompt
     - match: '*neon * reveal*'
       approval: prompt
-    - match: '*neonctl reveal*'
-      approval: prompt
-    - match: '*neonctl * reveal*'
-      approval: prompt
     - match: '*neon revoke*'
       approval: prompt
     - match: '*neon * revoke*'
-      approval: prompt
-    - match: '*neonctl revoke*'
-      approval: prompt
-    - match: '*neonctl * revoke*'
       approval: prompt
     - match: '*neon rotate*'
       approval: prompt
     - match: '*neon * rotate*'
       approval: prompt
-    - match: '*neonctl rotate*'
-      approval: prompt
-    - match: '*neonctl * rotate*'
-      approval: prompt
     - match: '*neon set*'
       approval: prompt
     - match: '*neon * set*'
-      approval: prompt
-    - match: '*neonctl set*'
-      approval: prompt
-    - match: '*neonctl * set*'
       approval: prompt
     - match: '*neon skills*'
       approval: prompt
     - match: '*neon * skills*'
       approval: prompt
-    - match: '*neonctl skills*'
-      approval: prompt
-    - match: '*neonctl * skills*'
-      approval: prompt
     - match: '*neon sync*'
       approval: prompt
     - match: '*neon * sync*'
-      approval: prompt
-    - match: '*neonctl sync*'
-      approval: prompt
-    - match: '*neonctl * sync*'
       approval: prompt
     - match: '*neon uninstall*'
       approval: prompt
     - match: '*neon * uninstall*'
       approval: prompt
-    - match: '*neonctl uninstall*'
-      approval: prompt
-    - match: '*neonctl * uninstall*'
-      approval: prompt
     - match: '*neon update*'
       approval: prompt
     - match: '*neon * update*'
-      approval: prompt
-    - match: '*neonctl update*'
-      approval: prompt
-    - match: '*neonctl * update*'
       approval: prompt
     - match: '*neon api *-X*'
       approval: prompt
     - match: '*neon * api *-X*'
       approval: prompt
-    - match: '*neonctl api *-X*'
-      approval: prompt
-    - match: '*neonctl * api *-X*'
-      approval: prompt
     - match: '*neon api *--method*'
       approval: prompt
     - match: '*neon * api *--method*'
-      approval: prompt
-    - match: '*neonctl api *--method*'
-      approval: prompt
-    - match: '*neonctl * api *--method*'
       approval: prompt
     - match: '*neon api * -F *'
       approval: prompt
     - match: '*neon * api * -F *'
       approval: prompt
-    - match: '*neonctl api * -F *'
-      approval: prompt
-    - match: '*neonctl * api * -F *'
-      approval: prompt
     - match: '*neon api * -f *'
       approval: prompt
     - match: '*neon * api * -f *'
-      approval: prompt
-    - match: '*neonctl api * -f *'
-      approval: prompt
-    - match: '*neonctl * api * -f *'
       approval: prompt
     - match: '*neon api *--field*'
       approval: prompt
     - match: '*neon * api *--field*'
       approval: prompt
-    - match: '*neonctl api *--field*'
-      approval: prompt
-    - match: '*neonctl * api *--field*'
-      approval: prompt
     - match: '*neon api *--raw-field*'
       approval: prompt
     - match: '*neon * api *--raw-field*'
-      approval: prompt
-    - match: '*neonctl api *--raw-field*'
-      approval: prompt
-    - match: '*neonctl * api *--raw-field*'
       approval: prompt
     - match: '*neon api * -d *'
       approval: prompt
     - match: '*neon * api * -d *'
       approval: prompt
-    - match: '*neonctl api * -d *'
-      approval: prompt
-    - match: '*neonctl * api * -d *'
-      approval: prompt
     - match: '*neon api *--data*'
       approval: prompt
     - match: '*neon * api *--data*'
+      approval: prompt
+    - match: '*neonctl@*'
+      approval: prompt
+    - match: '*neonctl accept*'
+      approval: prompt
+    - match: '*neonctl * accept*'
+      approval: prompt
+    - match: '*neonctl add*'
+      approval: prompt
+    - match: '*neonctl * add*'
+      approval: prompt
+    - match: '*neonctl allow-localhost*'
+      approval: prompt
+    - match: '*neonctl * allow-localhost*'
+      approval: prompt
+    - match: '*neonctl apply*'
+      approval: prompt
+    - match: '*neonctl * apply*'
+      approval: prompt
+    - match: '*neonctl assign*'
+      approval: prompt
+    - match: '*neonctl * assign*'
+      approval: prompt
+    - match: '*neonctl auth*'
+      approval: prompt
+    - match: '*neonctl * auth*'
+      approval: prompt
+    - match: '*neonctl bootstrap*'
+      approval: prompt
+    - match: '*neonctl * bootstrap*'
+      approval: prompt
+    - match: '*neonctl cleanup*'
+      approval: prompt
+    - match: '*neonctl * cleanup*'
+      approval: prompt
+    - match: '*neonctl connection-string*'
+      approval: prompt
+    - match: '*neonctl * connection-string*'
+      approval: prompt
+    - match: '*neonctl create*'
+      approval: prompt
+    - match: '*neonctl * create*'
+      approval: prompt
+    - match: '*neonctl cs*'
+      approval: prompt
+    - match: '*neonctl * cs*'
+      approval: prompt
+    - match: '*neonctl delete*'
+      approval: prompt
+    - match: '*neonctl * delete*'
+      approval: prompt
+    - match: '*neonctl deploy*'
+      approval: prompt
+    - match: '*neonctl * deploy*'
+      approval: prompt
+    - match: '*neonctl disable*'
+      approval: prompt
+    - match: '*neonctl * disable*'
+      approval: prompt
+    - match: '*neonctl enable*'
+      approval: prompt
+    - match: '*neonctl * enable*'
+      approval: prompt
+    - match: '*neonctl finalize*'
+      approval: prompt
+    - match: '*neonctl * finalize*'
+      approval: prompt
+    - match: '*neonctl init*'
+      approval: prompt
+    - match: '*neonctl * init*'
+      approval: prompt
+    - match: '*neonctl install*'
+      approval: prompt
+    - match: '*neonctl * install*'
+      approval: prompt
+    - match: '*neonctl link*'
+      approval: prompt
+    - match: '*neonctl * link*'
+      approval: prompt
+    - match: '*neonctl login*'
+      approval: prompt
+    - match: '*neonctl * login*'
+      approval: prompt
+    - match: '*neonctl mcp*'
+      approval: prompt
+    - match: '*neonctl * mcp*'
+      approval: prompt
+    - match: '*neonctl plugins*'
+      approval: prompt
+    - match: '*neonctl * plugins*'
+      approval: prompt
+    - match: '*neonctl psql*'
+      approval: prompt
+    - match: '*neonctl * psql*'
+      approval: prompt
+    - match: '*neonctl pull*'
+      approval: prompt
+    - match: '*neonctl * pull*'
+      approval: prompt
+    - match: '*neonctl put*'
+      approval: prompt
+    - match: '*neonctl * put*'
+      approval: prompt
+    - match: '*neonctl recover*'
+      approval: prompt
+    - match: '*neonctl * recover*'
+      approval: prompt
+    - match: '*neonctl refresh-schema*'
+      approval: prompt
+    - match: '*neonctl * refresh-schema*'
+      approval: prompt
+    - match: '*neonctl register*'
+      approval: prompt
+    - match: '*neonctl * register*'
+      approval: prompt
+    - match: '*neonctl remove*'
+      approval: prompt
+    - match: '*neonctl * remove*'
+      approval: prompt
+    - match: '*neonctl rename*'
+      approval: prompt
+    - match: '*neonctl * rename*'
+      approval: prompt
+    - match: '*neonctl reset*'
+      approval: prompt
+    - match: '*neonctl * reset*'
+      approval: prompt
+    - match: '*neonctl restore*'
+      approval: prompt
+    - match: '*neonctl * restore*'
+      approval: prompt
+    - match: '*neonctl restrict*'
+      approval: prompt
+    - match: '*neonctl * restrict*'
+      approval: prompt
+    - match: '*neonctl reveal*'
+      approval: prompt
+    - match: '*neonctl * reveal*'
+      approval: prompt
+    - match: '*neonctl revoke*'
+      approval: prompt
+    - match: '*neonctl * revoke*'
+      approval: prompt
+    - match: '*neonctl rotate*'
+      approval: prompt
+    - match: '*neonctl * rotate*'
+      approval: prompt
+    - match: '*neonctl set*'
+      approval: prompt
+    - match: '*neonctl * set*'
+      approval: prompt
+    - match: '*neonctl skills*'
+      approval: prompt
+    - match: '*neonctl * skills*'
+      approval: prompt
+    - match: '*neonctl sync*'
+      approval: prompt
+    - match: '*neonctl * sync*'
+      approval: prompt
+    - match: '*neonctl uninstall*'
+      approval: prompt
+    - match: '*neonctl * uninstall*'
+      approval: prompt
+    - match: '*neonctl update*'
+      approval: prompt
+    - match: '*neonctl * update*'
+      approval: prompt
+    - match: '*neonctl api *-X*'
+      approval: prompt
+    - match: '*neonctl * api *-X*'
+      approval: prompt
+    - match: '*neonctl api *--method*'
+      approval: prompt
+    - match: '*neonctl * api *--method*'
+      approval: prompt
+    - match: '*neonctl api * -F *'
+      approval: prompt
+    - match: '*neonctl * api * -F *'
+      approval: prompt
+    - match: '*neonctl api * -f *'
+      approval: prompt
+    - match: '*neonctl * api * -f *'
+      approval: prompt
+    - match: '*neonctl api *--field*'
+      approval: prompt
+    - match: '*neonctl * api *--field*'
+      approval: prompt
+    - match: '*neonctl api *--raw-field*'
+      approval: prompt
+    - match: '*neonctl * api *--raw-field*'
+      approval: prompt
+    - match: '*neonctl api * -d *'
+      approval: prompt
+    - match: '*neonctl * api * -d *'
       approval: prompt
     - match: '*neonctl api *--data*'
       approval: prompt
     - match: '*neonctl * api *--data*'
       approval: prompt
-    # History and data destruction. --force-with-lease is deliberately left
-    # alone: every force pattern needs a space right after --force/-f.
-    - match: '* --no-verify*'
-      approval: deny
-    - match: 'git push --force *'
-      approval: deny
-    - match: 'git push * --force *'
-      approval: deny
-    - match: 'git push -f *'
-      approval: deny
-    - match: 'git push * -f *'
-      approval: deny
-    - match: '*docker system prune*'
-      approval: deny
-    - match: '*docker volume rm*'
-      approval: deny
-    # No `rm -rf` rules: `rm -rf /*` and `rm -rf ~*` would also match every
-    # absolute or home path (`rm -rf ~/projects/app/node_modules`), and bash's
-    # built-in critical check already forces a prompt for `rm -rf /`.

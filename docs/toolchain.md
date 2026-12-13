@@ -145,7 +145,9 @@ laptop. The one exception is `settings.json`, below.
 `home/.claude/settings.json` is the Claude Code preset the laptop and the Devbox share: `model` (`opus`),
 `autoMemoryEnabled: false` ([below](#no-agent-memory)), `disableClaudeAiConnectors` and the agent guardrail as
 `permissions.deny` / `permissions.ask` rules, written as `Bash(<pattern>)`. OMP's preset carries the same rules as
-`bash.patterns`:
+`bash.patterns`. Both presets' guardrail rule lists are generated from `guardrails/spec.json` by `make build`
+(`guardrails/generate.py`, checked by `make check`); edit `guardrails/spec.json` and run `make build` to change the
+rules, while non-guardrail keys (`model`, `modelRoles`, `theme`, …) stay editable directly in each preset file:
 
 | Action                        | Commands                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -264,7 +266,7 @@ Local workstation-served models are opt-in: copy your model-serving repo's `harn
 ```
 
 A setting changed in OMP on the laptop lands in the laptop's live file only: copy it over `home/.omp/agent/config.yml`
-(`make fmt`) and commit first, or `sync omp` replaces it. Only `config.yml` moves; `agent.db`, `history.db`,
+(`make build && make fmt`) and commit first, or `sync omp` replaces it. Only `config.yml` moves; `agent.db`, `history.db`,
 `sessions/`, `memories/` and `models.yml` stay per-machine, untouched. Each machine keeps the replaced file as
 `config.yml.bak`; a running session needs a restart for the new preset.
 
