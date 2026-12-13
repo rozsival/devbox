@@ -130,6 +130,10 @@ table inet devbox {
     iifname "docker0" ct state new oifname "tailscale0" drop
     iifname "docker0" ct state new ip daddr 100.64.0.0/10 drop
     iifname "docker0" ct state new ip6 daddr fd7a:115c:a1e0::/48 drop
+    iifname "docker0" ct state new ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } meta l4proto { tcp, udp } th dport 53 accept
+    iifname "docker0" ct state new ip6 daddr { fc00::/7, fe80::/10 } meta l4proto { tcp, udp } th dport 53 accept
+    iifname "docker0" ct state new ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } drop
+    iifname "docker0" ct state new ip6 daddr { fc00::/7, fe80::/10 } drop
   }
 
   chain output {
@@ -139,6 +143,10 @@ table inet devbox {
     meta skuid { 1001, 165536-231071 } ct state new oifname "tailscale0" drop
     meta skuid { 1001, 165536-231071 } ct state new ip daddr 100.64.0.0/10 drop
     meta skuid { 1001, 165536-231071 } ct state new ip6 daddr fd7a:115c:a1e0::/48 drop
+    meta skuid { 1001, 165536-231071 } ct state new ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } meta l4proto { tcp, udp } th dport 53 accept
+    meta skuid { 1001, 165536-231071 } ct state new ip6 daddr { fc00::/7, fe80::/10 } meta l4proto { tcp, udp } th dport 53 accept
+    meta skuid { 1001, 165536-231071 } ct state new ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } drop
+    meta skuid { 1001, 165536-231071 } ct state new ip6 daddr { fc00::/7, fe80::/10 } drop
   }
 }
 ```
@@ -170,46 +178,57 @@ like any other `dev` process: no host service but the resolver stub, no Tailnet.
 host namespace, which a container can start through dev's user manager ([above](#the-user-manager-is-not-fenced-off)).
 Ports the host's root daemon publishes are untouched, DNATed to their containers before this table sees the packet.
 
-And it keeps both off the Tailnet overlay. Peers reach the Devbox — its sshd is published on the Tailscale address — but
-nothing in it needs to reach a peer, and a forwarded agent plus a peer's sshd is a way off this machine. So no new
-connection leaves `docker0`, or leaves as dev's uid or a subordinate uid, through `tailscale0` or towards a Tailscale address
-(`100.64.0.0/10`, `fd7a:115c:a1e0::/48`); replies to your inbound sessions are established and pass. Docker's DNAT runs
-before both chains, so a root-daemon port published on the host's Tailscale address — a local LLM server, say — has
-already become a container address and never matches: that traffic stays on the host. The address rules also cover
-`tailscaled` being down, when the host's Tailscale address stops being local and a packet to it would follow the
-default route out to the ISP.
+And it keeps both off the Tailnet overlay and the local network. Peers reach the Devbox — its sshd is published on the
+Tailscale address — but nothing in it needs to reach a peer or a LAN host (router, NAS, IoT devices, or a Tailnet peer
+at its LAN address), and a forwarded agent plus a peer's sshd is a way off this machine. So no new connection leaves
+`docker0`, or leaves as dev's uid or a subordinate uid, through `tailscale0` or towards a Tailscale (`100.64.0.0/10`,
+`fd7a:115c:a1e0::/48`) or private/link-local (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`,
+`fc00::/7`, `fe80::/10`) address; replies to your inbound sessions are established and pass. DNS (TCP/UDP port 53) to
+private/link-local ranges stays open in both chains so the Devbox — and hosts without `systemd-resolved` — keep using
+the LAN resolver; the Tailnet drops run ahead of that accept so neither IPv4 (`100.100.100.100`) nor IPv6
+(`fd7a:115c:a1e0::53`, inside `fc00::/7`) MagicDNS slips through, and in `output` `fib daddr type local drop` stays ahead
+of it so host-local services remain closed beyond the `127.0.0.53`/`127.0.0.54` stub. The address rules also cover
+`tailscaled` being down, when the host's Tailscale address stops being local and a packet to it would follow the default
+route out to the ISP.
 
-The one way through is `DEVBOX_TAILNET_ALLOW` in `.env`: space-separated `<peer>:<port>` entries, each a Tailnet
-service the Devbox container itself may open — the LLM stack behind its own Tailscale sidecar, say
-(`panther-minor:8000 panther-minor:8001`). `docker setup` resolves each peer with `tailscale ip -4` and puts one accept
-per entry at the head of the forward chain, TCP to that address and port only:
+Two `.env` allowlists open individual TCP services to the Devbox container alone:
+
+- **`DEVBOX_TAILNET_ALLOW`**: space-separated `<peer>:<port>` entries, each a Tailnet service the Devbox container
+  itself may open — the LLM stack behind its own Tailscale sidecar, say (`panther-minor:8000 panther-minor:8001`).
+  `docker setup` resolves each peer with `tailscale ip -4` and puts one accept per entry ahead of the Tailnet drops in
+  `forward`, TCP to that address and port only:
 
 ```
     iifname "docker0" ct state new ip daddr 100.80.134.108 tcp dport 8000 accept
 ```
 
-The output chain gets no exception, so project containers and dev's uids stay off the Tailnet. The address is fixed
-when the table is written: a peer that moves keeps its old address in the table until `sudo ./bin/devbox docker setup`
-runs again, and `./bin/devbox doctor host` reports the stale ruleset — and an entry it cannot parse or resolve —
-meanwhile. The connection leaves masqueraded as the workstation, so the Tailnet policy sees the workstation's node and
-must grant it the port.
+- **`DEVBOX_LAN_ALLOW`**: optional space-separated literal `<ipv4>:<port>` entries in the blocked private/link-local
+  IPv4 ranges (e.g. `192.168.1.50:8080`), accepted after the Tailnet drops (so they never bypass `tailscale0`) and ahead
+  of the LAN drops in `forward`, TCP to that address and port only.
 
-The address alone isn't enough: the Devbox resolves names through the LAN's DNS, never MagicDNS (`100.100.100.100` is
-in the range the forward chain drops), and a `ts.net` name's public record points at Tailscale's own servers — so
-`https://panther-minor.<tailnet>.ts.net:8000`, the name on the peer's certificate, would hang. `docker setup` therefore
-also writes `docker-compose.tailnet.yml`: an `extra_hosts` entry for every peer given by name, as written and, for a
-bare name, under the tailnet's MagicDNS suffix, from the same resolution as the table. Every `bin/devbox` command loads
-the file (a bare `docker compose` doesn't); `./bin/devbox start` recreates the Devbox with it, and `doctor host` checks
-each name resolves to its address inside the container. Like `.env`, it's host state: gitignored, and `deploy` never
-touches it.
+The output chain gets no exception for either allowlist, so project containers and dev's uids stay off the Tailnet and
+the LAN (beyond DNS port 53). Tailnet addresses are fixed when the table is written: a peer that moves keeps its old
+address in the table until `sudo ./bin/devbox docker setup` runs again, and `./bin/devbox doctor host` reports the stale
+ruleset — and any `DEVBOX_TAILNET_ALLOW` or `DEVBOX_LAN_ALLOW` entry it cannot parse or resolve — meanwhile. A Tailnet
+connection leaves masqueraded as the workstation, so the Tailnet policy sees the workstation's node and must grant it
+the port.
 
-These rules stop direct connections over the overlay, nothing more. A peer stays reachable at its LAN or public
-address, like the rest of the network. And `tailscaled`'s LocalAPI socket, `/run/tailscale/tailscaled.sock`, is
-world-accessible (`0666`): its `dial` endpoint has `tailscaled`, as root, open a connection for any local caller, and a
-project container can bind-mount any host path `dev` reaches — so it can relay to the Tailnet through it. Since 1.98
-`tailscaled` relays only Tailnet routes, answering any other address with Dial-Self; before 1.98 it dialled any
-address, the host's sshd and loopback services included, past every uid rule above — so `./bin/devbox doctor host`
-fails below 1.98. Both are accepted limits ([Security Model](security.md#-accepted-limits)).
+For `DEVBOX_TAILNET_ALLOW`, the address alone isn't enough: the Devbox resolves names through the LAN's DNS, never
+MagicDNS (`100.100.100.100` is in the range the forward chain drops), and a `ts.net` name's public record points at
+Tailscale's own servers — so `https://panther-minor.<tailnet>.ts.net:8000`, the name on the peer's certificate, would
+hang. `docker setup` therefore also writes `docker-compose.tailnet.yml`: an `extra_hosts` entry for every peer given by
+name, as written and, for a bare name, under the tailnet's MagicDNS suffix, from the same resolution as the table. Every
+`bin/devbox` command loads the file (a bare `docker compose` doesn't); `./bin/devbox start` recreates the Devbox with
+it, and `doctor host` checks each name resolves to its address inside the container. Like `.env`, it's host state:
+gitignored, and `deploy` never touches it.
+
+These rules stop direct connections over the overlay and to private/link-local LAN ranges, nothing more. A peer with a
+public address stays reachable there, like the rest of the public internet. And `tailscaled`'s LocalAPI socket,
+`/run/tailscale/tailscaled.sock`, is world-accessible (`0666`): its `dial` endpoint has `tailscaled`, as root, open a
+connection for any local caller, and a project container can bind-mount any host path `dev` reaches — so it can relay to
+the Tailnet through it. Since 1.98 `tailscaled` relays only Tailnet routes, answering any other address with Dial-Self;
+before 1.98 it dialled any address, the host's sshd and loopback services included, past every uid rule above — so
+`./bin/devbox doctor host` fails below 1.98. Both are accepted limits ([Security Model](security.md#-accepted-limits)).
 
 > [!WARNING]
 > An **exit node** on the workstation leaves the Devbox and the project daemon without internet: with one set, every
@@ -519,23 +538,25 @@ ssh devbox 'docker run --rm alpine:3 nc -w 3 <workstation-lan-ip> 2222 </dev/nul
 ssh devbox 'docker run --rm --network host -u 1000 alpine:3 nc -w 3 127.0.0.1 2222 </dev/null'
 ```
 
-### Can the Devbox reach other machines on my Tailnet?
+### Can the Devbox reach other machines on my Tailnet or LAN?
 
-Not directly over the overlay — it is reachable _from_ the Tailnet, and `devbox-docker-firewall` drops every new
-connection from `docker0`, or from dev's uid or its subordinate uids, through `tailscale0` or to a Tailscale address. A
-service the host's root daemon
-publishes on the host's own Tailscale address still works, and never leaves the host: Docker rewrites it to the
-container first. Both checks should come back empty (a peer's Tailscale IP from `tailscale status`):
+Not directly — it is reachable _from_ the Tailnet, and `devbox-docker-firewall` drops every new connection from
+`docker0`, or from dev's uid or its subordinate uids, through `tailscale0`, to a Tailscale address, or to a
+private/link-local LAN range (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `fc00::/7`,
+`fe80::/10`), except DNS (port 53) to LAN resolvers and the TCP services `.env`'s `DEVBOX_TAILNET_ALLOW` /
+`DEVBOX_LAN_ALLOW` open to the Devbox container alone. All three checks should come back empty (a peer's Tailscale IP
+from `tailscale status`, and a LAN host such as your router):
 
 ```bash
 ssh devbox 'timeout 3 bash -c "</dev/tcp/<peer-tailscale-ip>/22" && echo reachable'
+ssh devbox 'timeout 3 bash -c "</dev/tcp/<lan-router-ip>/80" && echo reachable'
 ssh devbox 'docker run --rm alpine:3 ping -c1 -W2 <peer-tailscale-ip> >/dev/null 2>&1 && echo reachable'
 ```
 
-Two routes stay open, both accepted limits ([Security Model](security.md#-accepted-limits)): a peer's LAN or public
-address, reachable like the rest of the network, and `tailscaled`'s world-accessible LocalAPI socket, whose `dial`
-endpoint a project container bind-mounting `/run/tailscale` can use to relay to any peer (Tailscale 1.98 or later,
-which `doctor host` requires, relays nothing else).
+Two routes stay open, both accepted limits ([Security Model](security.md#-accepted-limits)): a peer's public address,
+reachable like the rest of the public internet, and `tailscaled`'s world-accessible LocalAPI socket, whose `dial`
+endpoint a project container bind-mounting `/run/tailscale` can use to relay to any peer (Tailscale 1.98 or later, which
+`doctor host` requires, relays nothing else).
 
 ### Why does `doctor` say `devbox-docker-firewall is inactive` after a reboot?
 

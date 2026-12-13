@@ -24,7 +24,7 @@ panes that keep running across disconnects — the container is the agent sandbo
 
 | Feature                  | What it gives you                                                                                                                                             |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Agent sandbox**        | Agents with bypassed permissions reach the project tree, the internet and LAN, and a rootless project Docker daemon only                                      |
+| **Agent sandbox**        | Agents with bypassed permissions reach the project tree, the internet and a rootless project Docker daemon only                                               |
 | **Tailnet-only access**  | One `sshd` port, published on the Tailscale address (`BIND_ADDR`) and loopback — never `0.0.0.0`                                                              |
 | **No private keys**      | Public keys only; manual git borrows the laptop's 1Password agent, agent git gets HTTPS and per-operation tokens from a host-side broker holding the App keys |
 | **Multiple identities**  | One `identities.conf` routes git author, signing key and GitHub token by directory and GitHub owner                                                           |
@@ -34,8 +34,8 @@ panes that keep running across disconnects — the container is the agent sandbo
 
 > [!IMPORTANT]
 > The container **is** the sandbox: agents never reach the host filesystem, the host's root Docker daemon or a private
-> key — the box holds public keys only. It contains authority, not data: outbound internet is unrestricted and the LAN
-> is reachable — only the host's own services and the Tailnet overlay are blocked — so assume anything inside can
+> key — the box holds public keys only. It contains authority, not data: outbound internet is unrestricted — the host's
+> own services, the Tailnet overlay and private LAN ranges (beyond DNS) are blocked — so assume anything inside can
 > leave. See [Security model](docs/security.md).
 
 ## 🚀 Quick start
