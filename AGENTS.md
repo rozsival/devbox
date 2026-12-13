@@ -518,6 +518,12 @@ guardrail and the agent context on both machines; list them in that order in doc
     `start` over `ssh -t` so the live-session prompt is answerable; `--force` (which needs `--start`) forwards past
     it. No default host: it takes the argument, then `DEVBOX_HOST` from the environment or `.push.env`
     (gitignored), then fails - a repo going public must not ship one machine's alias as everyone's default
+- `tests/` - zero-dependency pure-Bash automated test suite wired into `make test` and `make check` (excluded from
+  `cli/commands/deploy.sh`'s allowlist so it never ships to the workstation): `tests/run.sh` runs each `tests/test_*.sh`
+  suite hermetically with throwaway `HOME` and mocked external binaries (`tests/lib.sh`), executing laptop-side scripts
+  (`test_identities.sh`, `test_git_credential.sh`, `test_gh_shim.sh`, `test_mcp_token.sh`) under `/bin/bash` to verify
+  macOS bash 3.2 compatibility at runtime and `test_broker.sh` (`# test-shell: bash4`) under `bash` >= 4.2. All test
+  scripts are formatted with `shfmt -i 2` and linted by `shellcheck` via `Makefile`'s `SH_SRC`/`SH_LINT`
 - `.agents/skills/` - five skills mirroring the docs for agents: `devbox-basics` (architecture, boundaries,
   entry routes), `devbox-setup` (five ordered setup phases plus connection failures), `devbox-laptop`
   (keys in 1Password, ssh/git config, the agent override, tokens - `devbox doctor laptop` as the acceptance test),

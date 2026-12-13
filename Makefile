@@ -21,7 +21,7 @@ PRETTIER := mise exec -- prettier --log-level warn
 # Flags, not .editorconfig, so the style cannot drift with an editor setting.
 SHFMT := shfmt -i 2
 
-.PHONY: help build build-guardrails fmt lint check fmt-check build-check
+.PHONY: help build build-guardrails fmt lint test check fmt-check build-check
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -49,7 +49,10 @@ lint: ## Lint shell (shellcheck), parse the laptop-side scripts with /bin/bash a
 	  ! command -v "$$sh" >/dev/null || "$$sh" -n "$$tmp/env" || { echo "claude-session-env output does not parse in $$sh" >&2; exit 1; }; \
 	done
 
-check: fmt-check lint build-check ## Everything CI would run; changes nothing
+test: ## Run automated test suite
+	./tests/run.sh
+
+check: fmt-check lint build-check test ## Everything CI would run; changes nothing
 
 fmt-check:
 	$(SHFMT) -d $(SH_SRC)
