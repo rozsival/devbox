@@ -49,6 +49,12 @@ readonly DEVBOX_BRIDGE='docker0'
 readonly TAILNET_IFACE='tailscale0'
 readonly TAILNET_IPV4='100.64.0.0/10'
 readonly TAILNET_IPV6='fd7a:115c:a1e0::/48'
+# Private and link-local ranges (RFC 1918, IPv4 link-local / cloud metadata,
+# IPv6 ULA and link-local). Neither the devbox nor its project containers need
+# the LAN: DNS (port 53) stays open for the host's upstream resolver, and .env's
+# DEVBOX_LAN_ALLOW opens individual TCP <ipv4>:<port> services to the devbox.
+readonly LAN_IPV4='{ 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 }'
+readonly LAN_IPV6='{ fc00::/7, fe80::/10 }'
 # 65536 ids is the useradd default and what the daemon maps container uids into.
 readonly SUBID_RANGE='165536-231071'
 
@@ -408,23 +414,31 @@ step_firewall() {
 # Unlike the DNAT case in docs/networking.md these are ordinary host-namespace
 # sockets, so INPUT genuinely applies to them.
 #
-# And it keeps both off the Tailnet. Peers reach the devbox (its sshd is
-# published on the Tailscale address), but nothing in it needs to reach a peer,
-# and a forwarded agent plus a peer's sshd is a way off this machine. So no new
-# connection leaves the bridge, or leaves as dev or one of its subordinate
-# uids, through the Tailscale interface or towards a Tailscale address; replies
-# to inbound sessions are established, so they pass. Both run after Docker's
-# DNAT, so a root-daemon port published on the host's Tailscale address is
-# already rewritten to its container and never matches. The address rules also
-# cover tailscaled being down: the address is then no longer local and a packet
-# to it would follow the default route out to the ISP.
+# And it keeps both off the Tailnet and the LAN. Peers reach the devbox (its
+# sshd is published on the Tailscale address), but nothing in it needs to reach
+# a peer or a LAN host (router, NAS, IoT devices, or a Tailnet peer via its LAN
+# address), and a forwarded agent plus a peer's sshd is a way off this machine.
+# So no new connection leaves the bridge, or leaves as dev or one of its
+# subordinate uids, through the Tailscale interface or towards a Tailscale,
+# RFC 1918, link-local or IPv6 ULA address; replies to inbound sessions are
+# established, so they pass. The Tailnet drops run ahead of the LAN DNS accept
+# so neither IPv4 (100.100.100.100) nor IPv6 (fd7a:115c:a1e0::53, which sits
+# inside fc00::/7) MagicDNS slips through, and in output `fib daddr type local
+# drop` stays ahead of it so host-local services remain closed beyond the
+# systemd-resolved stub. DNS (TCP/UDP 53) to private/link-local ranges stays
+# open in both chains because the devbox and a host without systemd-resolved
+# rely on the LAN's resolver. The address rules also cover tailscaled being
+# down: the address is then no longer local and a packet to it would follow the
+# default route out to the ISP.
 #
-# The one way through is .env's DEVBOX_TAILNET_ALLOW (tailnet_allow_targets):
-# a peer:port the devbox container itself may open - a service another Tailnet
-# node serves, such as the LLM stack's own Tailscale sidecar. Accepted in the
-# forward chain ahead of its drops, TCP to that address and port only; the
-# output chain gets no exception, so project containers and dev's uids stay off
-# the Tailnet entirely.
+# The ways through for the devbox container itself are .env's
+# DEVBOX_TAILNET_ALLOW (tailnet_allow_targets) - a Tailnet peer:port such as the
+# LLM stack's own Tailscale sidecar, accepted ahead of the Tailnet drops - and
+# DEVBOX_LAN_ALLOW (lan_allow_targets) - a literal private/link-local
+# <ipv4>:<port>, accepted after the Tailnet drops (so it never bypasses
+# tailscale0) and ahead of the LAN drops. Both are TCP from the devbox bridge
+# only; the output chain gets no exception, so project containers and dev's uids
+# stay off the Tailnet and the LAN entirely.
 #
 # Its own `inet` table at a lower priority than ufw's chains, so the two never
 # touch each other's rules; ufw still needs its one allow rule, because a table
@@ -435,13 +449,16 @@ step_firewall() {
 # runs again. /etc/subuid is world-readable, so doctor renders the same set
 # without privileges.
 netfilter_ruleset() {
-  local ids allow='' addr port
+  local ids tailnet_allow='' lan_allow='' addr port
   ids="$(dev_ids)"
   # Each accept ends in its own newline so an empty allowlist renders the exact
   # table hosts without one already run.
   while read -r addr port _; do
-    allow+="    iifname \"${DEVBOX_BRIDGE}\" ct state new ip daddr ${addr} tcp dport ${port} accept"$'\n'
+    tailnet_allow+="    iifname \"${DEVBOX_BRIDGE}\" ct state new ip daddr ${addr} tcp dport ${port} accept"$'\n'
   done < <(tailnet_allow_targets)
+  while read -r addr port; do
+    lan_allow+="    iifname \"${DEVBOX_BRIDGE}\" ct state new ip daddr ${addr} tcp dport ${port} accept"$'\n'
+  done < <(lan_allow_targets)
   cat <<NFT_BODY
 #!/usr/sbin/nft -f
 # Managed by ./bin/devbox docker setup - do not edit.
@@ -458,11 +475,11 @@ netfilter_ruleset() {
 # user manager to start - opens nothing on the host's addresses, loopback
 # included, but systemd-resolved's stub on port 53.
 #
-# And it keeps both off the Tailnet: no new connection from the devbox bridge or
-# from those uids through ${TAILNET_IFACE} or to a Tailscale address. Docker's
-# DNAT runs first, so a root-daemon port published on the host's Tailscale
-# address still works - it has become a container address by then. The devbox
-# bridge may open only the peer ports .env's DEVBOX_TAILNET_ALLOW names.
+# And it keeps both off the Tailnet and the LAN: no new connection from the
+# devbox bridge or from those uids through ${TAILNET_IFACE} or to a Tailscale,
+# RFC 1918, link-local or IPv6 ULA address, except DNS (port 53) to LAN
+# resolvers. The devbox bridge alone may open the TCP ports .env's
+# DEVBOX_TAILNET_ALLOW and DEVBOX_LAN_ALLOW name.
 #
 # The conntrack rule is load-bearing: with --detach-netns the daemon runs in the
 # *host* netns, so every reply to a pull, a DNS lookup or an outbound connection
@@ -484,9 +501,13 @@ table inet devbox {
 
   chain forward {
     type filter hook forward priority filter - 10; policy accept;
-${allow}    iifname "${DEVBOX_BRIDGE}" ct state new oifname "${TAILNET_IFACE}" drop
+${tailnet_allow}    iifname "${DEVBOX_BRIDGE}" ct state new oifname "${TAILNET_IFACE}" drop
     iifname "${DEVBOX_BRIDGE}" ct state new ip daddr ${TAILNET_IPV4} drop
     iifname "${DEVBOX_BRIDGE}" ct state new ip6 daddr ${TAILNET_IPV6} drop
+${lan_allow}    iifname "${DEVBOX_BRIDGE}" ct state new ip daddr ${LAN_IPV4} meta l4proto { tcp, udp } th dport 53 accept
+    iifname "${DEVBOX_BRIDGE}" ct state new ip6 daddr ${LAN_IPV6} meta l4proto { tcp, udp } th dport 53 accept
+    iifname "${DEVBOX_BRIDGE}" ct state new ip daddr ${LAN_IPV4} drop
+    iifname "${DEVBOX_BRIDGE}" ct state new ip6 daddr ${LAN_IPV6} drop
   }
 
   chain output {
@@ -496,6 +517,10 @@ ${allow}    iifname "${DEVBOX_BRIDGE}" ct state new oifname "${TAILNET_IFACE}" d
     meta skuid ${ids} ct state new oifname "${TAILNET_IFACE}" drop
     meta skuid ${ids} ct state new ip daddr ${TAILNET_IPV4} drop
     meta skuid ${ids} ct state new ip6 daddr ${TAILNET_IPV6} drop
+    meta skuid ${ids} ct state new ip daddr ${LAN_IPV4} meta l4proto { tcp, udp } th dport 53 accept
+    meta skuid ${ids} ct state new ip6 daddr ${LAN_IPV6} meta l4proto { tcp, udp } th dport 53 accept
+    meta skuid ${ids} ct state new ip daddr ${LAN_IPV4} drop
+    meta skuid ${ids} ct state new ip6 daddr ${LAN_IPV6} drop
   }
 }
 NFT_BODY
@@ -562,6 +587,45 @@ tailnet_allow_resolve() {
   addr="$(tailscale ip -4 "$1" 2>/dev/null | head -1)"
   [[ "${addr}" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
   printf '%s' "${addr}"
+}
+
+# DEVBOX_LAN_ALLOW: space-separated <ipv4>:<port> entries in the blocked
+# private/link-local ranges (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16,
+# 169.254.0.0/16). Literal IPv4 only, accepted as TCP from the devbox bridge
+# alone (never from project containers).
+#
+# Prints `<ipv4> <port>` per usable entry; lan_allow_problems names the rest.
+lan_allow_targets() {
+  local entries entry
+  read -ra entries <<<"$(env_get DEVBOX_LAN_ALLOW)"
+  for entry in "${entries[@]}"; do
+    lan_allow_valid "${entry}" || continue
+    lan_allow_private "${entry%:*}" || continue
+    printf '%s %s\n' "${entry%:*}" "${entry##*:}"
+  done
+}
+
+lan_allow_problems() {
+  local entries entry
+  read -ra entries <<<"$(env_get DEVBOX_LAN_ALLOW)"
+  for entry in "${entries[@]}"; do
+    if ! lan_allow_valid "${entry}"; then
+      printf "DEVBOX_LAN_ALLOW entry '%s' is not <ipv4>:<port>\n" "${entry}"
+    elif ! lan_allow_private "${entry%:*}"; then
+      printf "DEVBOX_LAN_ALLOW address '%s' is not in a private/link-local IPv4 range\n" "${entry%:*}"
+    fi
+  done
+}
+
+lan_allow_valid() {
+  [[ "$1" =~ ^(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2}):([1-9][0-9]{0,4})$ ]] &&
+    ((BASH_REMATCH[1] <= 255 && BASH_REMATCH[2] <= 255 && BASH_REMATCH[3] <= 255 && BASH_REMATCH[4] <= 255 && BASH_REMATCH[5] <= 65535))
+}
+
+lan_allow_private() {
+  local o1 o2 _
+  IFS=. read -r o1 o2 _ <<<"$1"
+  ((o1 == 10 || (o1 == 172 && o2 >= 16 && o2 <= 31) || (o1 == 192 && o2 == 168) || (o1 == 169 && o2 == 254)))
 }
 
 # The firewall opens the address; this gives the devbox the name. Its DNS is
@@ -679,6 +743,9 @@ step_netfilter() {
   while IFS= read -r problem; do
     fail "${problem} - left out of the table"
   done < <(tailnet_allow_problems)
+  while IFS= read -r problem; do
+    fail "${problem} - left out of the table"
+  done < <(lan_allow_problems)
 
   if ! command -v nft >/dev/null 2>&1; then
     fail 'nft is not installed - project ports would be published on every interface'

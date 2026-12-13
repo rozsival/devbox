@@ -357,18 +357,22 @@ guardrail and the agent context on both machines; list them in that order in doc
     every `--network host` project container, which shares the host's network namespace and runs a non-root
     user as a subordinate uid - open nothing on the host but systemd-resolved's stub, `127.0.0.53`/`127.0.0.54`
     port 53, loopback included, because a project container can drive that user manager, below; the set is
-    rendered from `/etc/subuid` at run time, `{ 1001, 165536-231071 }` by default) and both off the Tailnet (no
-    new connection from `docker0` or those uids through `tailscale0` or to `100.64.0.0/10`/`fd7a:115c:a1e0::/48`,
-    evaluated after Docker's DNAT so a root-daemon port on the host's Tailscale address still works; the one
-    exception is `.env`'s `DEVBOX_TAILNET_ALLOW`, space-separated `<peer>:<port>` entries resolved with
-    `tailscale ip -4` when the table is written and accepted as TCP from `docker0` only - the Devbox reaching the
-    LLM stack's own Tailscale sidecar - whose malformed or unresolvable entries setup and `doctor host` fail; since
-    the Devbox's DNS is the LAN's, never MagicDNS, setup also writes `docker-compose.tailnet.yml`, the peers' names as
-    `extra_hosts`, which `compose()` in `cli/lib/compose.sh` adds to every compose call and `doctor host` resolves
-    inside the container). That covers
-    direct connections to the overlay only: tailscaled's LocalAPI socket is world-accessible and dials Tailnet
-    peers for any local caller, so a project container that bind-mounts `/run/tailscale` relays through it, and
-    peers stay reachable at their LAN or public addresses (accepted limits, `docs/security.md`); before 1.98
+    rendered from `/etc/subuid` at run time, `{ 1001, 165536-231071 }` by default) and both off the Tailnet and
+    private LAN (no new connection from `docker0` or those uids through `tailscale0`, to
+    `100.64.0.0/10`/`fd7a:115c:a1e0::/48`, or to private/link-local ranges `10.0.0.0/8`, `172.16.0.0/12`,
+    `192.168.0.0/16`, `169.254.0.0/16`, `fc00::/7`, `fe80::/10`, except TCP/UDP port 53 to private/link-local
+    ranges for the LAN DNS resolver; the Tailnet drops run ahead of the LAN DNS accept so neither IPv4 nor IPv6
+    MagicDNS slips through, and `fib daddr type local drop` stays ahead of it in `output`; the two exceptions for
+    `docker0` alone are `.env`'s `DEVBOX_TAILNET_ALLOW`, space-separated `<peer>:<port>` entries resolved with
+    `tailscale ip -4` when the table is written and accepted ahead of the Tailnet drops - e.g. the Devbox reaching
+    the LLM stack's own Tailscale sidecar - and `DEVBOX_LAN_ALLOW`, space-separated literal private/link-local
+    `<ipv4>:<port>` entries accepted after the Tailnet drops and ahead of the LAN drops, whose malformed or
+    unresolvable entries setup and `doctor host` fail; since the Devbox's DNS is the LAN's, never MagicDNS, setup
+    also writes `docker-compose.tailnet.yml`, the Tailnet peers' names as `extra_hosts`, which `compose()` in
+    `cli/lib/compose.sh` adds to every compose call and `doctor host` resolves inside the container). That covers
+    direct connections to the overlay and private LAN ranges only: tailscaled's LocalAPI socket is world-accessible
+    and dials Tailnet peers for any local caller, so a project container that bind-mounts `/run/tailscale` relays
+    through it, and peers with public addresses stay reachable there (accepted limits, `docs/security.md`); before 1.98
     tailscaled relayed a LocalAPI dial to any address as root, the host's own services included, so `doctor
     host` fails when the running tailscaled (`tailscale version --daemon`, falling back to the CLI's `tailscale
     version`) is below 1.98. `doctor host` also fails until the loaded file matches the ruleset the checkout writes

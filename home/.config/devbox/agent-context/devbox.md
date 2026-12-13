@@ -12,8 +12,8 @@ launcher. If it is empty, git and `gh` are not fenced: stop and tell the user be
   `cargo install --root ~/.local`). `/tmp` is a `noexec` tmpfs that a container restart clears: run scripts there with
   `bash <file>`, or put executables under `$HOME`.
 - **Reach:** the project tree, the internet, and the project Docker daemon. You can't reach the workstation's
-  filesystem, its root Docker daemon, its own services or other Tailnet machines. The user's laptop is a different
-  machine: its paths don't exist here.
+  filesystem, its root Docker daemon, its own services, private LAN hosts or other Tailnet machines. The user's laptop
+  is a different machine: its paths don't exist here.
 - **Docker:** `docker` talks to a separate rootless daemon. Bind-mount sources must be under `/home/dev`. A port
   published as `127.0.0.1:…` is unreachable; publish on the default address, then reach it at
   `host.docker.internal:<port>`, or on `localhost`, where a watcher mirrors it within seconds (`devbox-ports status`).

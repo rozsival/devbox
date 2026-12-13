@@ -141,14 +141,14 @@ new boundary to audit each time. SSH forwarding needs no configuration and inher
 ### Does the container get its own IP on the Tailnet?
 
 No — it sits on Docker's default bridge (`docker0`); the Tailnet terminates on the host, DNATing in. Outbound internet
-works normally; outbound over the Tailnet overlay does not — `devbox-docker-firewall` drops every new connection from
-`docker0` through `tailscale0` or to a Tailscale address, so a peer can reach the Devbox but the Devbox can't reach a
-peer's Tailscale address, except the `<peer>:<port>` services `.env`'s `DEVBOX_TAILNET_ALLOW` names (the local LLMs'
-sidecar, say, under its MagicDNS name, which `docker setup` writes into the container's hosts;
-[Docker](docker.md#2-the-boundary)). That peer's LAN or public address stays reachable like the rest of
-the network, and `tailscaled`'s world-accessible LocalAPI socket can relay to it from a project container — both
-accepted limits ([Security Model](security.md#-accepted-limits)). A port the host's root daemon publishes on the host's
-own Tailscale address still works, rewritten to its container on the host ([Docker](docker.md#2-the-boundary)).
+works normally; outbound over the Tailnet overlay and to private/link-local LAN ranges does not —
+`devbox-docker-firewall` drops every new connection from `docker0` through `tailscale0`, to a Tailscale address, or to
+RFC 1918 / link-local / IPv6 ULA ranges (except LAN DNS on port 53), so a peer can reach the Devbox but the Devbox can't
+reach a peer's Tailscale or LAN address, or other LAN hosts, except the TCP services `.env`'s `DEVBOX_TAILNET_ALLOW`
+(the local LLMs' sidecar, say, under its MagicDNS name, which `docker setup` writes into the container's hosts) and
+`DEVBOX_LAN_ALLOW` open ([Docker](docker.md#2-the-boundary)). A peer's public address stays reachable like the rest of
+the public internet, and `tailscaled`'s world-accessible LocalAPI socket can relay to Tailnet peers from a project
+container — both accepted limits ([Security Model](security.md#-accepted-limits)).
 
 ### Is IPv6 published?
 
@@ -159,8 +159,9 @@ No — only the IPv4 Tailscale address from `tailscale ip -4` and `127.0.0.1`.
 No — the rootless daemon publishes on the Devbox bridge gateway, not `0.0.0.0`; `devbox-docker-firewall` blocks `INPUT`
 outside loopback and that bridge (see [Why UFW cannot help](#why-ufw-cannot-help)), overriding even a port spec's
 default. So `ports: ['5432:5432']` reaches only the Devbox and host — see [Docker](docker.md).
-Nor can they reach a Tailnet peer over the overlay: running as dev's uid or one of its subordinate uids in the host's
-namespace — a `--network host` container included — their traffic meets the same table's output rules.
+Nor can they reach a Tailnet peer over the overlay or private/link-local LAN hosts (beyond DNS port 53): running as
+dev's uid or one of its subordinate uids in the host's namespace — a `--network host` container included — their traffic
+meets the same table's output rules.
 
 ### Why did the Devbox lose internet when I enabled an exit node?
 

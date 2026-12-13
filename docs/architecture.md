@@ -27,8 +27,9 @@ flowchart LR
 > [!IMPORTANT]
 > The container **is** the sandbox. Agents running with bypassed permissions reach the project tree, the internet and
 > a rootless project Docker daemon — never the host filesystem, never the host's root Docker daemon, and never a
-> private key: the box holds public keys only, and the GitHub App keys stay with the token broker on the host. It contains authority, not data: outbound internet is unrestricted, and
-> so is the LAN; the host's own services and the Tailnet overlay are not reachable. See [Security model](security.md).
+> private key: the box holds public keys only, and the GitHub App keys stay with the token broker on the host. It
+> contains authority, not data: outbound internet is unrestricted; the host's own services, the Tailnet overlay and
+> private LAN ranges (beyond DNS port 53) are not reachable. See [Security model](security.md).
 
 ## 🧩 Components
 
@@ -39,7 +40,7 @@ flowchart LR
 | `/home/dev`                    | `${DEVBOX_DATA_DIR}` on the host, also `/home/dev`    | Bind mount: dotfiles, keys, `~/.config/devbox`, `~/projects`, project Docker data — survives rebuilds                                                                                                                             |
 | `/opt/devbox/{container,home}` | `./container`, `./home` mounted read-only             | Entrypoint, bootstrap and the templates bootstrap installs into `/home/dev`                                                                                                                                                       |
 | Project Docker daemon          | Host user `dev` (uid 1001), `/run/devbox/docker.sock` | Rootless `dockerd` from `sudo ./bin/devbox docker setup`; the socket _directory_ is bind-mounted in                                                                                                                               |
-| `devbox-docker-firewall`       | nftables table plus a systemd unit on the host        | Keeps published project ports off every interface but loopback and `docker0`, the host's own services away from the Devbox, and the Devbox off the Tailnet overlay                                                                |
+| `devbox-docker-firewall`       | nftables table plus a systemd unit on the host        | Keeps published project ports off every interface but loopback and `docker0`, the host's own services away from the Devbox, and the Devbox off the Tailnet overlay and private LAN ranges                                         |
 | GitHub App token broker        | `host/devbox-broker`, socket-activated on the host    | Holds the App private keys outside the container and mints per-repository installation tokens for the credential helper over `/run/devbox-broker/broker.sock`, mounted read-only ([Secrets](secrets.md#-github-app-token-broker)) |
 | Identity registry              | `~/.config/devbox/identities.conf`                    | Who the box is, per account and directory tree; read only through `devbox-identities`                                                                                                                                             |
 | Agent launchers                | `~/.local/libexec/devbox-agent`                       | `claude`/`omp` symlinks that fence agent git to HTTPS, a bot author and per-operation tokens                                                                                                                                      |

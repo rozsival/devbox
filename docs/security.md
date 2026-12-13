@@ -9,16 +9,17 @@
 
 ## 🧱 Boundaries
 
-| Boundary                   | Enforced by                                                                                                                                                                                                                                 |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| No host filesystem access  | Only `${DEVBOX_DATA_DIR}` mounted, at `/home/dev` (see accepted limit 5)                                                                                                                                                                    |
-| No host root Docker daemon | `/var/run/docker.sock` not mounted; reachable daemon is rootless                                                                                                                                                                            |
-| No privilege escalation    | `user: ${HOST_UID}:${HOST_GID}`, `cap_drop: [ALL]`, `no-new-privileges:true`                                                                                                                                                                |
-| No public network exposure | `${BIND_ADDR}:${DEVBOX_SSH_PORT}:2222` — Tailnet address only                                                                                                                                                                               |
-| No host services           | `devbox-docker-firewall`: the Devbox bridge reaches only the project daemon's ports; dev's uid and its subordinate uids — the daemon, its containers, `--network host` ones included — no host address, loopback included, but the DNS stub |
-| No password auth           | `PubkeyAuthentication yes`, `PasswordAuthentication no`, `UsePAM no`                                                                                                                                                                        |
-| No private keys at rest    | Devbox holds no SSH private key; `AllowAgentForwarding yes` only lets `ssh -A devbox` borrow the laptop's forwarded 1Password agent for one connection                                                                                      |
-| No GitHub App keys         | The workstation's token broker holds them (`/etc/devbox-broker`, `systemd-creds`-encrypted) and mints per-repository tokens over a root-owned socket the container mounts read-only ([Secrets](secrets.md#-github-app-token-broker))        |
+| Boundary                   | Enforced by                                                                                                                                                                                                                                                                               |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| No host filesystem access  | Only `${DEVBOX_DATA_DIR}` mounted, at `/home/dev` (see accepted limit 5)                                                                                                                                                                                                                  |
+| No host root Docker daemon | `/var/run/docker.sock` not mounted; reachable daemon is rootless                                                                                                                                                                                                                          |
+| No privilege escalation    | `user: ${HOST_UID}:${HOST_GID}`, `cap_drop: [ALL]`, `no-new-privileges:true`                                                                                                                                                                                                              |
+| No public network exposure | `${BIND_ADDR}:${DEVBOX_SSH_PORT}:2222` — Tailnet address only                                                                                                                                                                                                                             |
+| No host services           | `devbox-docker-firewall`: the Devbox bridge reaches only the project daemon's ports; dev's uid and its subordinate uids — the daemon, its containers, `--network host` ones included — no host address, loopback included, but the DNS stub                                               |
+| No Tailnet or LAN egress   | `devbox-docker-firewall`: no new connection from the Devbox or dev's uids over `tailscale0`, to Tailscale ranges, or to RFC 1918 / link-local / IPv6 ULA ranges, except LAN DNS (port 53) and the TCP ports `.env`'s `DEVBOX_TAILNET_ALLOW` / `DEVBOX_LAN_ALLOW` open to the Devbox alone |
+| No password auth           | `PubkeyAuthentication yes`, `PasswordAuthentication no`, `UsePAM no`                                                                                                                                                                                                                      |
+| No private keys at rest    | Devbox holds no SSH private key; `AllowAgentForwarding yes` only lets `ssh -A devbox` borrow the laptop's forwarded 1Password agent for one connection                                                                                                                                    |
+| No GitHub App keys         | The workstation's token broker holds them (`/etc/devbox-broker`, `systemd-creds`-encrypted) and mints per-repository tokens over a root-owned socket the container mounts read-only ([Secrets](secrets.md#-github-app-token-broker))                                                      |
 
 ## 👤 No root process at runtime
 
@@ -57,15 +58,16 @@ credential. See [Secrets](secrets.md).
 ## 🔍 What an agent inside the Devbox can reach
 
 **Can**: the whole `/home/dev` tree — every identity's public keys (useless without the laptop's forwarded agent), every
-identity's `gh` token, every MCP server token, every project's `.env` and GCP key — plus the internet, the LAN (Tailnet
-peers included, at their LAN addresses), the rootless project Docker daemon ([Docker](docker.md)) and the token broker's
-socket, which mints an installation token for any repository an App is installed on.
+identity's `gh` token, every MCP server token, every project's `.env` and GCP key — plus the internet, the rootless
+project Docker daemon ([Docker](docker.md)), the token broker's socket (which mints an installation token for any
+repository an App is installed on), and any TCP ports `.env`'s `DEVBOX_TAILNET_ALLOW` or `DEVBOX_LAN_ALLOW` open.
 
 **Cannot**: the host filesystem outside the data dir and world-readable paths, the host's **root** Docker daemon, the
-host's own services (its sshd included), other Tailnet machines over the overlay beyond the ports `DEVBOX_TAILNET_ALLOW`
-names (accepted limits 1 and 8 name the routes that remain), the Devbox container's own lifecycle, root inside the
-container, any unpublished port, any 1Password vault, and the GitHub App private keys — they stay with the broker on the
-host, encrypted, decrypted only into a sandboxed per-request process the container cannot see.
+host's own services (its sshd included), private/link-local LAN hosts (beyond DNS port 53 and ports `DEVBOX_LAN_ALLOW`
+names), other Tailnet machines over the overlay beyond the ports `DEVBOX_TAILNET_ALLOW` names (accepted limits 1 and 8
+name the routes that remain), the Devbox container's own lifecycle, root inside the container, any unpublished port, any
+1Password vault, and the GitHub App private keys — they stay with the broker on the host, encrypted, decrypted only into
+a sandboxed per-request process the container cannot see.
 
 The consequence: an agent with shell access can push through the same App token `git`/`gh` already resolve, ask the
 broker for a token for any other repository an App is installed on, and read every identity's PAT, and every project's
@@ -91,13 +93,15 @@ read every one from `secrets.env`, and each does whatever its server lets a clie
 
 These are known and deliberate, not gaps to be closed later:
 
-1. **No egress filtering beyond the Tailnet overlay.** Outbound internet is unrestricted — the box needs it — and so is
-   the LAN: the boundary cuts only the overlay (`tailscale0` and Tailscale's address ranges), so a Tailnet peer stays
-   reachable at its LAN or public address like any other machine. An agent reading a poisoned issue or README can send
-   whatever it holds anywhere on the internet: IAM and token scoping limit what it can _reach_, not _send_. The
-   container is a containment boundary for authority, **not** confidentiality — assume anything inside can leave. A
-   Tailscale exit node on the workstation removes the internet too: its traffic leaves through `tailscale0`, which the
-   boundary drops for the Devbox and the project daemon.
+1. **Outbound internet is unrestricted.** `devbox-docker-firewall` blocks the Tailnet overlay (`tailscale0` and
+   Tailscale's address ranges) and private/link-local LAN ranges (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`,
+   `169.254.0.0/16`, `fc00::/7`, `fe80::/10` — except DNS port 53 and explicit `DEVBOX_LAN_ALLOW` entries), so LAN
+   routers, NASes, IoT devices and Tailnet peers' LAN addresses are out of reach. Public internet egress stays
+   unrestricted — the box needs it — so a Tailnet peer with a public address stays reachable there, and an agent reading
+   a poisoned issue or README can send whatever it holds anywhere on the internet: IAM and token scoping limit what it
+   can _reach_, not _send_. The container is a containment boundary for authority, **not** confidentiality — assume
+   anything inside can leave. A Tailscale exit node on the workstation removes the internet too: its traffic leaves
+   through `tailscale0`, which the boundary drops for the Devbox and the project daemon.
 2. **A forwarded agent is open to the whole Devbox while it lasts.** `ssh -A devbox` exposes the 1Password agent
    socket for the connection's lifetime, and the socket belongs to `dev`: every process in the container can use it, not
    just the shell you forwarded it into. Only agent git is fenced (HTTPS, through the `claude`/`omp` launchers,
@@ -129,17 +133,18 @@ These are known and deliberate, not gaps to be closed later:
    container can bind-mount `/run/user/1001` (its bus, `systemd/private`, `systemd/user.control`,
    `systemd/transient`) and change the daemon's environment or start units as `dev` in the host's network namespace.
    What bounds such code is the boundary's rules for dev's uid and its subordinate uids: no host address — loopback
-   included — but systemd-resolved's stub, no Tailnet overlay, and its listening sockets answer only on loopback and
-   `docker0`. The same rules cover a `--network host` project container, which shares the host's network namespace.
+   included — but systemd-resolved's stub, no Tailnet overlay, no private LAN (beyond DNS port 53), and its listening
+   sockets answer only on loopback and `docker0`. The same rules cover a `--network host` project container, which shares
+   the host's network namespace.
    Not applied: running the daemon from a root-owned system unit with no user manager.
 6. **A project port is one firewall rule away from the Tailnet.** Rootless Docker binds every published port on
    `0.0.0.0`, with no way to change that — `devbox-docker-firewall`, an nftables table dropping input to that daemon's
-   sockets outside loopback and the Devbox bridge, confines them, and keeps the host's own services and the Tailnet
-   overlay away from the Devbox and its project containers. `./bin/devbox doctor` fails if it is inactive or stale;
-   removed (`sudo systemctl disable --now devbox-docker-firewall && sudo nft delete table inet devbox` — `stop` alone
-   leaves the table loaded), every project port reaches the Tailnet and LAN, and the Devbox reaches the host's sshd and
-   every Tailnet peer. A container the host's _root_ daemon puts on the default bridge shares the Devbox's boundary —
-   give such containers their own network. See [Docker](docker.md).
+   sockets outside loopback and the Devbox bridge, confines them, and keeps the host's own services, the Tailnet overlay
+   and private LAN ranges away from the Devbox and its project containers. `./bin/devbox doctor` fails if it is inactive
+   or stale; removed (`sudo systemctl disable --now devbox-docker-firewall && sudo nft delete table inet devbox` — `stop`
+   alone leaves the table loaded), every project port reaches the Tailnet and LAN, and the Devbox reaches the host's sshd,
+   the LAN and every Tailnet peer. A container the host's _root_ daemon puts on the default bridge shares the Devbox's
+   boundary — give such containers their own network. See [Docker](docker.md).
 7. **On the laptop, an agent is only as contained as your OS user.** The launchers, the `gh` shim and the SSH fence
    choose which credential an agent session uses _by default_ — clearing what your shell carries (an IDE's askpass,
    `GITHUB_TOKEN`, `SSH_AUTH_SOCK`) and refusing every credential prompt; they cannot stop a process running as you from

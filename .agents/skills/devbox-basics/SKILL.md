@@ -43,13 +43,14 @@ Four facts:
    cgroup - holds the line regardless: even an explicit `0.0.0.0:` port never reaches the Tailnet or the
    LAN, and neither the Devbox nor its project containers - `--network host` ones included - reach the
    host's own services (sshd included; dev's uid and its `/etc/subuid` ranges get no host address, loopback
-   included, but systemd-resolved's DNS stub) or a Tailnet peer
-   over the overlay (`tailscale0`, Tailscale's ranges) - bar the TCP `<peer>:<port>` services `.env`'s
-   `DEVBOX_TAILNET_ALLOW` opens to the Devbox container alone. Accepted limits (`docs/security.md`): peers stay
-   reachable at LAN or public addresses; a project container can relay to them through `tailscaled`'s
-   world-accessible LocalAPI socket (Tailnet routes only from Tailscale 1.98, which `doctor host` requires;
-   older versions also reached the host's own services), or drive dev's user manager through `/run/user/1001`.
-   A Tailscale exit node on the workstation cuts the Devbox's internet (`docs/docker.md`).
+   included, but systemd-resolved's DNS stub), a Tailnet peer over the overlay (`tailscale0`, Tailscale's ranges),
+   or private/link-local LAN ranges (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `fc00::/7`,
+   `fe80::/10` — except DNS port 53) - bar the TCP `<peer>:<port>` services `.env`'s `DEVBOX_TAILNET_ALLOW` and
+   literal private `<ipv4>:<port>` services `DEVBOX_LAN_ALLOW` open to the Devbox container alone. Accepted limits
+   (`docs/security.md`): peers with public addresses stay reachable there; a project container can relay to Tailnet
+   peers through `tailscaled`'s world-accessible LocalAPI socket (Tailnet routes only from Tailscale 1.98, which
+   `doctor host` requires; older versions also reached the host's own services), or drive dev's user manager through
+   `/run/user/1001`. A Tailscale exit node on the workstation cuts the Devbox's internet (`docs/docker.md`).
 
 ## The three ways in
 
@@ -129,8 +130,8 @@ key**, **no Google user credential** (`gcloud` not installed). Three layers:
   GCP keys are per-project too, via `GOOGLE_APPLICATION_CREDENTIALS`
 
 The container isolates the host filesystem, contains authority - not a confidentiality boundary. Outbound
-internet is unrestricted, and so is the LAN; the host's own services and the Tailnet overlay are not
-reachable. Assume anything inside can leave.
+internet is unrestricted; the host's own services, the Tailnet overlay and private LAN ranges (beyond DNS port 53)
+are not reachable. Assume anything inside can leave.
 
 ## Where to look things up
 
