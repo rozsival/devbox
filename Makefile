@@ -15,8 +15,8 @@ SH_LINT := bin/devbox $(filter-out cli/%,$(SH_SRC))
 # bash 3.2 check on macOS only; elsewhere /bin/bash is newer.
 SH_BASH32 := home/.local/libexec/devbox-identities home/.local/bin/devbox-gh-token home/.local/bin/mcp-token \
 	home/.local/bin/wt-herdr home/.local/libexec/herdr-worktrunk/worktrunk.sh $(filter-out %/fenced,$(wildcard home/.local/libexec/devbox-agent/*)) home/.local/libexec/devbox-agent/fenced/git
-# Markdown and YAML; .prettierignore keeps AGENTS.md out.
-PRETTIER_SRC := $(wildcard $(shell $(FILES) '*.md' '*.yml' '*.yaml'))
+# Markdown, YAML and JS; .prettierignore keeps AGENTS.md out.
+PRETTIER_SRC := $(wildcard $(shell $(FILES) '*.md' '*.yml' '*.yaml' '*.mjs'))
 PRETTIER := mise exec -- prettier --log-level warn
 # Flags, not .editorconfig, so the style cannot drift with an editor setting.
 SHFMT := shfmt -i 2
@@ -30,9 +30,9 @@ build: build-guardrails ## Generate bin/devbox from cli/ and agent guardrails fr
 	bashly generate --quiet
 
 build-guardrails:
-	python3 guardrails/generate.py
+	node guardrails/generate.mjs
 
-fmt: ## Format shell (shfmt), Markdown and YAML (prettier)
+fmt: ## Format shell (shfmt), Markdown, YAML and JS (prettier)
 	$(SHFMT) -w $(SH_SRC)
 	$(PRETTIER) --write $(PRETTIER_SRC)
 
@@ -62,4 +62,4 @@ build-check:
 	tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
 	BASHLY_TARGET_DIR="$$tmp" bashly generate --quiet; \
 	cmp -s bin/devbox "$$tmp/devbox" || { echo 'bin/devbox does not match cli/: run make build' >&2; exit 1; }
-	python3 guardrails/generate.py --check
+	node guardrails/generate.mjs --check

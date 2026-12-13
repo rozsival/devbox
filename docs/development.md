@@ -10,21 +10,21 @@
 
 ## 🧰 Toolchain
 
-| Tool         | Version / config                                 | Role                                                                                |
-| ------------ | ------------------------------------------------ | ----------------------------------------------------------------------------------- |
-| Bashly       | `bashly-settings.yml`, `cli/bashly.yml`          | Generates `bin/devbox` from `cli/`; only needed by whoever regenerates              |
-| Python 3     | `guardrails/spec.json`, `guardrails/generate.py` | Generates the Claude Code and OMP guardrails in `home/`; stdlib only, no extra deps |
-| shfmt        | `shfmt -i 2`                                     | Formats every shell file; bashly runs it on `bin/devbox` (`formatter`)              |
-| ShellCheck   | `.shellcheckrc`                                  | Lints the shell files and the assembled `bin/devbox`                                |
-| bash         | >= 4.2 (`brew install bash` on macOS)            | Runs `bin/devbox` on both machines; macOS `/bin/bash` 3.2 is refused                |
-| Prettier     | `.prettierrc.yml`, pinned in `mise.toml`         | Markdown and YAML formatting (`AGENTS.md` excluded)                                 |
-| Make         | `Makefile`                                       | `build`, `fmt`, `lint`, `test`, `check`; `make` alone lists them                    |
-| Docker       | Compose v2 on the workstation                    | Builds and runs the container                                                       |
-| EditorConfig | `.editorconfig`                                  | LF, 2-space indent, final newline, 120-column lines                                 |
+| Tool         | Version / config                                               | Role                                                                                   |
+| ------------ | -------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| Bashly       | `bashly-settings.yml`, `cli/bashly.yml`                        | Generates `bin/devbox` from `cli/`; only needed by whoever regenerates                 |
+| Node.js      | `mise.toml`, `guardrails/spec.json`, `guardrails/generate.mjs` | Generates the Claude Code and OMP guardrails in `home/`; built-ins only, no extra deps |
+| shfmt        | `shfmt -i 2`                                                   | Formats every shell file; bashly runs it on `bin/devbox` (`formatter`)                 |
+| ShellCheck   | `.shellcheckrc`                                                | Lints the shell files and the assembled `bin/devbox`                                   |
+| bash         | >= 4.2 (`brew install bash` on macOS)                          | Runs `bin/devbox` on both machines; macOS `/bin/bash` 3.2 is refused                   |
+| Prettier     | `.prettierrc.yml`, pinned in `mise.toml`                       | Markdown, YAML and JS formatting (`AGENTS.md` excluded)                                |
+| Make         | `Makefile`                                                     | `build`, `fmt`, `lint`, `test`, `check`; `make` alone lists them                       |
+| Docker       | Compose v2 on the workstation                                  | Builds and runs the container                                                          |
+| EditorConfig | `.editorconfig`                                                | LF, 2-space indent, final newline, 120-column lines                                    |
 
 ```bash
 make build   # regenerate bin/devbox from cli/ and agent guardrails from guardrails/spec.json
-make fmt     # shfmt the shell files, prettier the Markdown and YAML
+make fmt     # shfmt the shell files, prettier the Markdown, YAML and JS
 make test    # run the automated test suite in tests/
 make check   # format check, shellcheck, bash 3.2 parse, generated files match source, test suite
 ```
@@ -47,7 +47,7 @@ ships to the workstation.
    `set -euo pipefail`; CLI bodies keep the `log_info`/`log_success`/`log_warn`/`log_error` helpers from
    `cli/lib/log.sh`. The guardrail rules in `home/.claude/settings.json` (`permissions.deny`/`ask`) and
    `home/.omp/agent/config.yml` (`bash.patterns`) are generated from `guardrails/spec.json` by
-   `guardrails/generate.py` (invoked by `make build` and verified by `make check`); edit `guardrails/spec.json` and
+   `guardrails/generate.mjs` (invoked by `make build` and verified by `make check`); edit `guardrails/spec.json` and
    run `make build` rather than hand-editing the generated rule lists (non-guardrail settings in both files, including
    sibling `bash.*` keys, stay hand-editable and are preserved).
 3. **Pinned versions only** — every external binary comes from an explicit `ARG <TOOL>_VERSION` and is verified:

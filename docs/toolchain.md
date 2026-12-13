@@ -146,7 +146,7 @@ laptop. The one exception is `settings.json`, below.
 `autoMemoryEnabled: false` ([below](#no-agent-memory)), `disableClaudeAiConnectors` and the agent guardrail as
 `permissions.deny` / `permissions.ask` rules, written as `Bash(<pattern>)`. OMP's preset carries the same rules as
 `bash.patterns`. Both presets' guardrail rule lists are generated from `guardrails/spec.json` by `make build`
-(`guardrails/generate.py`, checked by `make check`); edit `guardrails/spec.json` and run `make build` to change the
+(`guardrails/generate.mjs`, checked by `make check`); edit `guardrails/spec.json` and run `make build` to change the
 rules, while non-guardrail keys (`model`, `modelRoles`, `theme`, …) stay editable directly in each preset file:
 
 | Action                        | Commands                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
