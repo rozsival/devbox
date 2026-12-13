@@ -1653,11 +1653,15 @@ readonly TAILNET_IFACE='tailscale0'
 readonly TAILNET_IPV4='100.64.0.0/10'
 readonly TAILNET_IPV6='fd7a:115c:a1e0::/48'
 # Private and link-local ranges (RFC 1918, IPv4 link-local / cloud metadata,
-# IPv6 ULA and link-local). Neither the devbox nor its project containers need
-# the LAN: DNS (port 53) stays open for the host's upstream resolver, and .env's
-# DEVBOX_LAN_ALLOW opens individual TCP <ipv4>:<port> services to the devbox.
+# IPv6 ULA and link-local), plus multicast/broadcast for LAN discovery (mDNS,
+# SSDP, ff02::1). Connected on-link global IPv6 prefixes are appended into the
+# `lan_ipv6` set at render time (lan_ipv6_elements). Neither the devbox nor its
+# project containers need the LAN: DNS (port 53) stays open for the host's
+# upstream resolver, and .env's DEVBOX_LAN_ALLOW opens individual TCP
+# <ipv4>:<port> services to the devbox.
 readonly LAN_IPV4='{ 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 }'
-readonly LAN_IPV6='{ fc00::/7, fe80::/10 }'
+readonly MULTICAST_IPV4='{ 224.0.0.0/4, 255.255.255.255 }'
+readonly MULTICAST_IPV6='ff00::/8'
 # 65536 ids is the useradd default and what the daemon maps container uids into.
 readonly SUBID_RANGE='165536-231071'
 
@@ -2023,16 +2027,23 @@ step_firewall() {
 # address), and a forwarded agent plus a peer's sshd is a way off this machine.
 # So no new connection leaves the bridge, or leaves as dev or one of its
 # subordinate uids, through the Tailscale interface or towards a Tailscale,
-# RFC 1918, link-local or IPv6 ULA address; replies to inbound sessions are
-# established, so they pass. The Tailnet drops run ahead of the LAN DNS accept
-# so neither IPv4 (100.100.100.100) nor IPv6 (fd7a:115c:a1e0::53, which sits
-# inside fc00::/7) MagicDNS slips through, and in output `fib daddr type local
-# drop` stays ahead of it so host-local services remain closed beyond the
-# systemd-resolved stub. DNS (TCP/UDP 53) to private/link-local ranges stays
-# open in both chains because the devbox and a host without systemd-resolved
-# rely on the LAN's resolver. The address rules also cover tailscaled being
-# down: the address is then no longer local and a packet to it would follow the
-# default route out to the ISP.
+# RFC 1918, link-local, IPv6 ULA or on-link global IPv6 address (rendered into
+# `set lan_ipv6` with `auto-merge` from `ip -6 route show`), and multicast /
+# broadcast packets (224.0.0.0/4, 255.255.255.255, ff00::/8) are dropped
+# unconditionally (without `ct state new`, since conntrack may leave multicast
+# untracked); replies to inbound unicast sessions are established, so they pass.
+# Because Docker's DNAT runs ahead of both `forward` and `output`, ports the
+# host's root daemon publishes (rewritten to RFC 1918 container bridge
+# addresses) are also closed to the devbox and project containers - services
+# the devbox should reach belong behind a Tailnet peer in DEVBOX_TAILNET_ALLOW.
+# The Tailnet drops run ahead of the LAN DNS accept so neither IPv4
+# (100.100.100.100) nor IPv6 (fd7a:115c:a1e0::53, which sits inside fc00::/7)
+# MagicDNS slips through, and in output `fib daddr type local drop` stays ahead
+# of it so host-local services remain closed beyond the systemd-resolved stub.
+# DNS (TCP/UDP 53) to LAN ranges stays open in both chains because the devbox
+# and a host without systemd-resolved rely on the LAN's resolver. The address
+# rules also cover tailscaled being down: the address is then no longer local
+# and a packet to it would follow the default route out to the ISP.
 #
 # The ways through for the devbox container itself are .env's
 # DEVBOX_TAILNET_ALLOW (tailnet_allow_targets) - a Tailnet peer:port such as the
@@ -2049,11 +2060,12 @@ step_firewall() {
 #
 # A function rather than inline, because `doctor host` compares the file the
 # unit loads against it: a ruleset changed here is inert until `docker setup`
-# runs again. /etc/subuid is world-readable, so doctor renders the same set
-# without privileges.
+# runs again. /etc/subuid and `ip -6 route show` are world-readable, so doctor
+# renders the same table without privileges.
 netfilter_ruleset() {
-  local ids tailnet_allow='' lan_allow='' addr port
+  local ids lan_ipv6 tailnet_allow='' lan_allow='' addr port
   ids="$(dev_ids)"
+  lan_ipv6="$(lan_ipv6_elements)"
   # Each accept ends in its own newline so an empty allowlist renders the exact
   # table hosts without one already run.
   while read -r addr port _; do
@@ -2080,9 +2092,12 @@ netfilter_ruleset() {
 #
 # And it keeps both off the Tailnet and the LAN: no new connection from the
 # devbox bridge or from those uids through ${TAILNET_IFACE} or to a Tailscale,
-# RFC 1918, link-local or IPv6 ULA address, except DNS (port 53) to LAN
-# resolvers. The devbox bridge alone may open the TCP ports .env's
-# DEVBOX_TAILNET_ALLOW and DEVBOX_LAN_ALLOW name.
+# RFC 1918, link-local, IPv6 ULA or on-link global IPv6 address (except DNS
+# port 53 to LAN resolvers), and no multicast/broadcast discovery. Because
+# Docker's DNAT runs first, ports published by the host's root daemon (rewritten
+# to RFC 1918 container addresses) are closed to both as well. The devbox bridge
+# alone may open the TCP ports .env's DEVBOX_TAILNET_ALLOW and DEVBOX_LAN_ALLOW
+# name.
 #
 # The conntrack rule is load-bearing: with --detach-netns the daemon runs in the
 # *host* netns, so every reply to a pull, a DNS lookup or an outbound connection
@@ -2093,6 +2108,13 @@ table inet devbox
 delete table inet devbox
 
 table inet devbox {
+  set lan_ipv6 {
+    type ipv6_addr
+    flags interval
+    auto-merge
+    elements = ${lan_ipv6}
+  }
+
   chain input {
     type filter hook input priority filter - 10; policy accept;
     ct state established,related accept
@@ -2108,9 +2130,11 @@ ${tailnet_allow}    iifname "${DEVBOX_BRIDGE}" ct state new oifname "${TAILNET_I
     iifname "${DEVBOX_BRIDGE}" ct state new ip daddr ${TAILNET_IPV4} drop
     iifname "${DEVBOX_BRIDGE}" ct state new ip6 daddr ${TAILNET_IPV6} drop
 ${lan_allow}    iifname "${DEVBOX_BRIDGE}" ct state new ip daddr ${LAN_IPV4} meta l4proto { tcp, udp } th dport 53 accept
-    iifname "${DEVBOX_BRIDGE}" ct state new ip6 daddr ${LAN_IPV6} meta l4proto { tcp, udp } th dport 53 accept
+    iifname "${DEVBOX_BRIDGE}" ct state new ip6 daddr @lan_ipv6 meta l4proto { tcp, udp } th dport 53 accept
     iifname "${DEVBOX_BRIDGE}" ct state new ip daddr ${LAN_IPV4} drop
-    iifname "${DEVBOX_BRIDGE}" ct state new ip6 daddr ${LAN_IPV6} drop
+    iifname "${DEVBOX_BRIDGE}" ct state new ip6 daddr @lan_ipv6 drop
+    iifname "${DEVBOX_BRIDGE}" ip daddr ${MULTICAST_IPV4} drop
+    iifname "${DEVBOX_BRIDGE}" ip6 daddr ${MULTICAST_IPV6} drop
   }
 
   chain output {
@@ -2121,12 +2145,55 @@ ${lan_allow}    iifname "${DEVBOX_BRIDGE}" ct state new ip daddr ${LAN_IPV4} met
     meta skuid ${ids} ct state new ip daddr ${TAILNET_IPV4} drop
     meta skuid ${ids} ct state new ip6 daddr ${TAILNET_IPV6} drop
     meta skuid ${ids} ct state new ip daddr ${LAN_IPV4} meta l4proto { tcp, udp } th dport 53 accept
-    meta skuid ${ids} ct state new ip6 daddr ${LAN_IPV6} meta l4proto { tcp, udp } th dport 53 accept
+    meta skuid ${ids} ct state new ip6 daddr @lan_ipv6 meta l4proto { tcp, udp } th dport 53 accept
     meta skuid ${ids} ct state new ip daddr ${LAN_IPV4} drop
-    meta skuid ${ids} ct state new ip6 daddr ${LAN_IPV6} drop
+    meta skuid ${ids} ct state new ip6 daddr @lan_ipv6 drop
+    meta skuid ${ids} ip daddr ${MULTICAST_IPV4} drop
+    meta skuid ${ids} ip6 daddr ${MULTICAST_IPV6} drop
   }
 }
 NFT_BODY
+}
+
+# Connected on-link global IPv6 prefixes (e.g. an ISP-delegated /64 on a
+# dual-stack LAN). Rendered when the table is written, like dev_ids: without
+# them a host-network project container can reach a LAN host's global IPv6
+# address even though ULA and link-local are blocked. Excludes lo, tailscale0,
+# routed `via` entries, non-kernel/ra/dhcp protocols, and anything shorter than
+# /4 (so a broad 2000::/3 route can never cut off the IPv6 internet). If an ISP
+# delegation rotates, `doctor host` flags the drift until `docker setup` runs
+# again.
+lan_ipv6_onlink() {
+  command -v ip >/dev/null 2>&1 || return 0
+  ip -6 route show 2>/dev/null | awk -v ts="${TAILNET_IFACE}" '
+    / via / { next }
+    {
+      dev = ""; proto = ""
+      for (i = 2; i < NF; i++) {
+        if ($i == "dev") dev = $(i + 1)
+        else if ($i == "proto") proto = $(i + 1)
+      }
+      if (dev == "" || dev == "lo" || dev == ts) next
+      if (proto != "kernel" && proto != "ra" && proto != "dhcp") next
+      if ($1 ~ /^[23][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]:[0-9a-fA-F:]+(\/[0-9]+)?$/) {
+        if (index($1, "/") == 0) {
+          print $1
+        } else {
+          split($1, p, "/")
+          if (p[2] + 0 >= 4 && p[2] + 0 <= 128) print $1
+        }
+      }
+    }
+  ' | LC_ALL=C sort -u
+}
+
+lan_ipv6_elements() {
+  local elems='fc00::/7, fe80::/10' prefix
+  while IFS= read -r prefix; do
+    [[ -n "${prefix}" ]] || continue
+    elems+=", ${prefix}"
+  done < <(lan_ipv6_onlink)
+  printf '{ %s }' "${elems}"
 }
 
 # dev's uid plus every subordinate range /etc/subuid gives it, as an nft

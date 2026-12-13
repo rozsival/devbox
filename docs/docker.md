@@ -116,6 +116,13 @@ stored option. Per-project port specs are therefore not a boundary; netfilter en
 
 ```
 table inet devbox {
+  set lan_ipv6 {
+    type ipv6_addr
+    flags interval
+    auto-merge
+    elements = { fc00::/7, fe80::/10 }
+  }
+
   chain input {
     type filter hook input priority filter - 10; policy accept;
     ct state established,related accept
@@ -131,9 +138,11 @@ table inet devbox {
     iifname "docker0" ct state new ip daddr 100.64.0.0/10 drop
     iifname "docker0" ct state new ip6 daddr fd7a:115c:a1e0::/48 drop
     iifname "docker0" ct state new ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } meta l4proto { tcp, udp } th dport 53 accept
-    iifname "docker0" ct state new ip6 daddr { fc00::/7, fe80::/10 } meta l4proto { tcp, udp } th dport 53 accept
+    iifname "docker0" ct state new ip6 daddr @lan_ipv6 meta l4proto { tcp, udp } th dport 53 accept
     iifname "docker0" ct state new ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } drop
-    iifname "docker0" ct state new ip6 daddr { fc00::/7, fe80::/10 } drop
+    iifname "docker0" ct state new ip6 daddr @lan_ipv6 drop
+    iifname "docker0" ip daddr { 224.0.0.0/4, 255.255.255.255 } drop
+    iifname "docker0" ip6 daddr ff00::/8 drop
   }
 
   chain output {
@@ -144,9 +153,11 @@ table inet devbox {
     meta skuid { 1001, 165536-231071 } ct state new ip daddr 100.64.0.0/10 drop
     meta skuid { 1001, 165536-231071 } ct state new ip6 daddr fd7a:115c:a1e0::/48 drop
     meta skuid { 1001, 165536-231071 } ct state new ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } meta l4proto { tcp, udp } th dport 53 accept
-    meta skuid { 1001, 165536-231071 } ct state new ip6 daddr { fc00::/7, fe80::/10 } meta l4proto { tcp, udp } th dport 53 accept
+    meta skuid { 1001, 165536-231071 } ct state new ip6 daddr @lan_ipv6 meta l4proto { tcp, udp } th dport 53 accept
     meta skuid { 1001, 165536-231071 } ct state new ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } drop
-    meta skuid { 1001, 165536-231071 } ct state new ip6 daddr { fc00::/7, fe80::/10 } drop
+    meta skuid { 1001, 165536-231071 } ct state new ip6 daddr @lan_ipv6 drop
+    meta skuid { 1001, 165536-231071 } ip daddr { 224.0.0.0/4, 255.255.255.255 } drop
+    meta skuid { 1001, 165536-231071 } ip6 daddr ff00::/8 drop
   }
 }
 ```
@@ -176,20 +187,27 @@ container root as `dev` itself, container uid N ≥ 1 as host uid 165536 + N −
 would otherwise reach the host's sshd, every loopback-only service and the Tailnet. Such a container meets these rules
 like any other `dev` process: no host service but the resolver stub, no Tailnet. So does code running as `dev` in the
 host namespace, which a container can start through dev's user manager ([above](#the-user-manager-is-not-fenced-off)).
-Ports the host's root daemon publishes are untouched, DNATed to their containers before this table sees the packet.
+Ports the host's root daemon publishes are closed to both the Devbox and project containers as well: Docker's DNAT
+rewrites them to RFC 1918 container addresses (`172.17-31.x`, `192.168.x`) before `forward` and `output` run, where the
+private-range drop catches them (`DEVBOX_LAN_ALLOW` cannot target ephemeral container IPs; services the Devbox should
+reach belong behind their own Tailscale sidecar and `DEVBOX_TAILNET_ALLOW`).
 
 And it keeps both off the Tailnet overlay and the local network. Peers reach the Devbox — its sshd is published on the
 Tailscale address — but nothing in it needs to reach a peer or a LAN host (router, NAS, IoT devices, or a Tailnet peer
 at its LAN address), and a forwarded agent plus a peer's sshd is a way off this machine. So no new connection leaves
 `docker0`, or leaves as dev's uid or a subordinate uid, through `tailscale0` or towards a Tailscale (`100.64.0.0/10`,
-`fd7a:115c:a1e0::/48`) or private/link-local (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`,
-`fc00::/7`, `fe80::/10`) address; replies to your inbound sessions are established and pass. DNS (TCP/UDP port 53) to
-private/link-local ranges stays open in both chains so the Devbox — and hosts without `systemd-resolved` — keep using
-the LAN resolver; the Tailnet drops run ahead of that accept so neither IPv4 (`100.100.100.100`) nor IPv6
-(`fd7a:115c:a1e0::53`, inside `fc00::/7`) MagicDNS slips through, and in `output` `fib daddr type local drop` stays ahead
-of it so host-local services remain closed beyond the `127.0.0.53`/`127.0.0.54` stub. The address rules also cover
-`tailscaled` being down, when the host's Tailscale address stops being local and a packet to it would follow the default
-route out to the ISP.
+`fd7a:115c:a1e0::/48`), private/link-local (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`,
+`fc00::/7`, `fe80::/10`) or on-link global IPv6 address, and multicast/broadcast discovery (`224.0.0.0/4`,
+`255.255.255.255`, `ff00::/8` — mDNS, SSDP, `ff02::1`) is dropped unconditionally (without `ct state new`, since
+conntrack may leave multicast untracked); replies to your inbound unicast sessions are established and pass. On a
+dual-stack LAN, `docker setup` appends any connected on-link global IPv6 prefixes from `ip -6 route show` (e.g. an
+ISP-delegated `/64`) into the `lan_ipv6` set with `auto-merge` — if that prefix later rotates, `./bin/devbox doctor
+host` flags the drift until `sudo ./bin/devbox docker setup` runs again. DNS (TCP/UDP port 53) to LAN ranges stays open
+in both chains so the Devbox — and hosts without `systemd-resolved` — keep using the LAN resolver; the Tailnet drops run
+ahead of that accept so neither IPv4 (`100.100.100.100`) nor IPv6 (`fd7a:115c:a1e0::53`, inside `fc00::/7`) MagicDNS
+slips through, and in `output` `fib daddr type local drop` stays ahead of it so host-local services remain closed beyond
+the `127.0.0.53`/`127.0.0.54` stub. The address rules also cover `tailscaled` being down, when the host's Tailscale
+address stops being local and a packet to it would follow the default route out to the ISP.
 
 Two `.env` allowlists open individual TCP services to the Devbox container alone:
 
@@ -222,8 +240,10 @@ name, as written and, for a bare name, under the tailnet's MagicDNS suffix, from
 it, and `doctor host` checks each name resolves to its address inside the container. Like `.env`, it's host state:
 gitignored, and `deploy` never touches it.
 
-These rules stop direct connections over the overlay and to private/link-local LAN ranges, nothing more. A peer with a
-public address stays reachable there, like the rest of the public internet. And `tailscaled`'s LocalAPI socket,
+These rules stop direct connections over the overlay, to private/link-local LAN ranges, to connected on-link global IPv6
+prefixes and to multicast/broadcast discovery, nothing more. A peer with a public address (or a routed global IPv6 LAN
+subnet on another VLAN, or a freshly rotated ISP prefix before `docker setup` re-runs) stays reachable like the rest of
+the public internet. And `tailscaled`'s LocalAPI socket,
 `/run/tailscale/tailscaled.sock`, is world-accessible (`0666`): its `dial` endpoint has `tailscaled`, as root, open a
 connection for any local caller, and a project container can bind-mount any host path `dev` reaches — so it can relay to
 the Tailnet through it. Since 1.98 `tailscaled` relays only Tailnet routes, answering any other address with Dial-Self;
@@ -541,11 +561,13 @@ ssh devbox 'docker run --rm --network host -u 1000 alpine:3 nc -w 3 127.0.0.1 22
 ### Can the Devbox reach other machines on my Tailnet or LAN?
 
 Not directly — it is reachable _from_ the Tailnet, and `devbox-docker-firewall` drops every new connection from
-`docker0`, or from dev's uid or its subordinate uids, through `tailscale0`, to a Tailscale address, or to a
+`docker0`, or from dev's uid or its subordinate uids, through `tailscale0`, to a Tailscale address, to a
 private/link-local LAN range (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `fc00::/7`,
-`fe80::/10`), except DNS (port 53) to LAN resolvers and the TCP services `.env`'s `DEVBOX_TAILNET_ALLOW` /
-`DEVBOX_LAN_ALLOW` open to the Devbox container alone. All three checks should come back empty (a peer's Tailscale IP
-from `tailscale status`, and a LAN host such as your router):
+`fe80::/10`), to connected on-link global IPv6 prefixes, or to multicast/broadcast (`224.0.0.0/4`, `255.255.255.255`,
+`ff00::/8`), except DNS (port 53) to LAN resolvers and the TCP services `.env`'s `DEVBOX_TAILNET_ALLOW` /
+`DEVBOX_LAN_ALLOW` open to the Devbox container alone. Ports the host's root daemon publishes are closed to both as
+well, since Docker DNATs them to RFC 1918 container addresses before `forward` and `output` run. All three checks
+should come back empty (a peer's Tailscale IP from `tailscale status`, and a LAN host such as your router):
 
 ```bash
 ssh devbox 'timeout 3 bash -c "</dev/tcp/<peer-tailscale-ip>/22" && echo reachable'

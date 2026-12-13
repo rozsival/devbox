@@ -43,14 +43,17 @@ Four facts:
    cgroup - holds the line regardless: even an explicit `0.0.0.0:` port never reaches the Tailnet or the
    LAN, and neither the Devbox nor its project containers - `--network host` ones included - reach the
    host's own services (sshd included; dev's uid and its `/etc/subuid` ranges get no host address, loopback
-   included, but systemd-resolved's DNS stub), a Tailnet peer over the overlay (`tailscale0`, Tailscale's ranges),
-   or private/link-local LAN ranges (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `fc00::/7`,
-   `fe80::/10` — except DNS port 53) - bar the TCP `<peer>:<port>` services `.env`'s `DEVBOX_TAILNET_ALLOW` and
-   literal private `<ipv4>:<port>` services `DEVBOX_LAN_ALLOW` open to the Devbox container alone. Accepted limits
-   (`docs/security.md`): peers with public addresses stay reachable there; a project container can relay to Tailnet
-   peers through `tailscaled`'s world-accessible LocalAPI socket (Tailnet routes only from Tailscale 1.98, which
-   `doctor host` requires; older versions also reached the host's own services), or drive dev's user manager through
-   `/run/user/1001`. A Tailscale exit node on the workstation cuts the Devbox's internet (`docs/docker.md`).
+   included, but systemd-resolved's DNS stub), ports published by the host's root Docker daemon (DNATed to RFC 1918
+   container addresses), a Tailnet peer over the overlay (`tailscale0`, Tailscale's ranges), or LAN hosts
+   (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `fc00::/7`, `fe80::/10`, connected on-link
+   global IPv6 prefixes, and multicast/broadcast `224.0.0.0/4`, `255.255.255.255`, `ff00::/8` — except DNS port 53)
+   - bar the TCP `<peer>:<port>` services `.env`'s `DEVBOX_TAILNET_ALLOW` and literal private `<ipv4>:<port>`
+     services `DEVBOX_LAN_ALLOW` open to the Devbox container alone. Accepted limits (`docs/security.md`): peers with
+     public addresses (and routed global IPv6 VLANs or a rotated ISP prefix before `docker setup` re-runs) stay
+     reachable there; a project container can relay to Tailnet peers through `tailscaled`'s world-accessible LocalAPI
+     socket (Tailnet routes only from Tailscale 1.98, which `doctor host` requires; older versions also reached the
+     host's own services), or drive dev's user manager through `/run/user/1001`. A Tailscale exit node on the
+     workstation cuts the Devbox's internet (`docs/docker.md`).
 
 ## The three ways in
 

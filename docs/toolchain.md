@@ -253,8 +253,11 @@ The installers never overwrite your edits; an existing file without a `bash:` bl
 copy the block in. A project's own `bash.patterns` replaces this list entirely — arrays don't merge across settings
 layers. What it does and does not stop: [Security Model](security.md#-accepted-limits).
 
-Local workstation-served models are opt-in: copy your model-serving repo's `harnesses/omp.yml` into
-`~/.omp/agent/models.yml`, pointing the provider `baseUrl` at the workstation's Tailscale address.
+Local workstation-served models are opt-in: expose the model stack behind its own Tailscale sidecar, allowlist its
+`<peer>:<port>` entries in `.env`'s `DEVBOX_TAILNET_ALLOW` (`sudo ./bin/devbox docker setup`, then `./bin/devbox start`
+— see [Docker](docker.md#2-the-boundary)), and copy your model-serving repo's `harnesses/omp.yml` into
+`~/.omp/agent/models.yml` pointing each provider `baseUrl` at that sidecar. Ports published directly on the
+workstation's own Tailscale address are blocked by `devbox-docker-firewall`.
 
 `home/.omp/agent/config.yml` is the one preset. Change it there, commit, and apply it to both machines:
 
