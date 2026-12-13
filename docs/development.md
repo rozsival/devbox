@@ -44,8 +44,8 @@ There is no CI and no test suite: `make check` proves the source, and a change i
    `cli/lib/log.sh`. The guardrail rules in `home/.claude/settings.json` (`permissions.deny`/`ask`) and
    `home/.omp/agent/config.yml` (`bash.patterns`) are generated from `guardrails/spec.json` by
    `guardrails/generate.py` (invoked by `make build` and verified by `make check`); edit `guardrails/spec.json` and
-   run `make build` rather than hand-editing the generated rule lists (non-guardrail settings in both files stay
-   hand-editable and are preserved).
+   run `make build` rather than hand-editing the generated rule lists (non-guardrail settings in both files, including
+   sibling `bash.*` keys, stay hand-editable and are preserved).
 3. **Pinned versions only** — every external binary comes from an explicit `ARG <TOOL>_VERSION` and is verified:
    upstream's checksum file where it publishes one, else the SHA-256 GitHub records for the release asset, else a signed
    package repository with its key fingerprint pinned. The one exception is nvm's installer, pinned by tag over TLS
