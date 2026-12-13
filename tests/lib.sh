@@ -13,8 +13,18 @@ RUN_OUT=''
 RUN_ERR=''
 RUN_RC=0
 
+# Clear caller credentials and devbox overrides so suites stay hermetic and a
+# failing assertion can never echo a live token from the invoking shell.
+sanitize_test_env() {
+  unset GH_TOKEN GH_ENTERPRISE_TOKEN GITHUB_TOKEN GITHUB_ENTERPRISE_TOKEN GH_HOST GH_REPO GH_CONFIG_DIR
+  unset "${!GH_TOKEN_@}"
+  unset DEVBOX_IDENTITIES_FILE DEVBOX_IDENTITIES_TEMPLATE_DIR DEVBOX_ENV
+  unset CLAUDE_CODE_MCP_SERVER_NAME CREDENTIALS_DIRECTORY SO_COOKIE
+}
+
 setup_test_tmp() {
   local raw
+  sanitize_test_env
   raw="$(mktemp -d "${TMPDIR:-/tmp}/devbox-test.XXXXXX")"
   TEST_TMP="$(cd "${raw}" && pwd -P)"
   trap 'rm -rf "${TEST_TMP}"' EXIT
