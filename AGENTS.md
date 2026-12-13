@@ -202,7 +202,7 @@ guardrail and the agent context on both machines; list them in that order in doc
   generated files, not user-edited. `home/.omp/agent/config.yml` and `home/.claude/settings.json` are the two
   agent presets, applied to both machines by `devbox sync omp` / `devbox sync claude`; their guardrail rule lists
   (`permissions.deny`/`ask` in JSON, `bash.patterns` in YAML) are generated from `guardrails/spec.json`
-  by `guardrails/generate.py` (Python 3 stdlib only, run by `make build`, verified by `make build-check`; never
+  by `guardrails/generate.mjs` (Node.js built-ins only, run by `make build`, verified by `make build-check`; never
   deployed — only the generated presets in `home/` ship) while preserving all non-guardrail settings in both files
   (including sibling keys under `bash:`).
   `home/.config/devbox/identities.conf.example` is the template for
