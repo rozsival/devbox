@@ -31,7 +31,7 @@ export const OMP_PATTERNS_MARKER =
 const VALID_ACTIONS = new Set(['deny', 'ask']);
 const OMP_APPROVAL = { deny: 'deny', ask: 'prompt' };
 
-const TOP_ALLOWED_KEYS = new Set(['sections', 'cli_families_comment', 'api_delete_clauses', 'cli_families']);
+const TOP_ALLOWED_KEYS = new Set(['$schema', 'sections', 'cli_families_comment', 'api_delete_clauses', 'cli_families']);
 const SECTION_ALLOWED_KEYS = new Set(['id', 'comment', 'rules', 'protected_env_vars', 'footer_comment']);
 const RULE_ALLOWED_KEYS = new Set(['pattern', 'action', 'omp_bare']);
 const FAMILY_ALLOWED_KEYS = new Set([
@@ -128,6 +128,10 @@ function isTruthyRule(value) {
  */
 export function validateSpec(spec) {
   const root = checkKeys(spec, TOP_ALLOWED_KEYS, new Set(['sections']), 'spec');
+
+  if (Object.hasOwn(root, '$schema') && (typeof root.$schema !== 'string' || root.$schema.length === 0)) {
+    throw new Error('spec.$schema: must be a non-empty string');
+  }
 
   const { sections } = root;
   if (!Array.isArray(sections) || sections.length === 0) {

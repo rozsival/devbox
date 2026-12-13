@@ -1,0 +1,242 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/rozsival/devbox/blob/main/guardrails/schema.json",
+  "title": "Devbox Agent Guardrails Specification",
+  "description": "Single declarative source of truth for Claude Code (permissions.deny / permissions.ask) and OMP (bash.patterns) command guardrails, expanded by guardrails/generate.mjs.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["sections"],
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Path or URI to this JSON Schema."
+    },
+    "sections": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Ordered guardrail rule sections.",
+      "items": {
+        "$ref": "#/$defs/section"
+      }
+    },
+    "cli_families_comment": {
+      "$ref": "#/$defs/commentLines",
+      "description": "Shared OMP comment block emitted before the CLI family deny rules."
+    },
+    "api_delete_clauses": {
+      "$ref": "#/$defs/nonEmptyStringList",
+      "description": "Shared API DELETE subcommand/flag clauses appended to CLI families with deny_api_delete enabled."
+    },
+    "cli_families": {
+      "type": "array",
+      "description": "Declarative CLI families expanded combinatorially across binaries, flags, words, verbs and API write flags.",
+      "items": {
+        "$ref": "#/$defs/cliFamily"
+      }
+    }
+  },
+  "if": {
+    "properties": {
+      "cli_families": {
+        "type": "array",
+        "contains": {
+          "type": "object",
+          "properties": {
+            "deny_api_delete": { "const": true }
+          },
+          "required": ["deny_api_delete"]
+        }
+      }
+    },
+    "required": ["cli_families"]
+  },
+  "then": {
+    "required": ["api_delete_clauses"],
+    "properties": {
+      "api_delete_clauses": {
+        "minItems": 1
+      }
+    }
+  },
+  "$defs": {
+    "nonEmptyString": {
+      "type": "string",
+      "minLength": 1
+    },
+    "nonEmptyStringList": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/nonEmptyString"
+      }
+    },
+    "commentLines": {
+      "type": "array",
+      "description": "Comment lines emitted into home/.omp/agent/config.yml (empty string emits a bare '#').",
+      "items": {
+        "type": "string"
+      }
+    },
+    "rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pattern", "action"],
+      "properties": {
+        "pattern": {
+          "$ref": "#/$defs/nonEmptyString",
+          "description": "Glob pattern matched against the Bash command (wrapped as Bash(<pattern>) for Claude Code)."
+        },
+        "action": {
+          "type": "string",
+          "enum": ["deny", "ask"],
+          "description": "Rule decision: 'deny' blocks even under bypassPermissions/yolo; 'ask' maps to Claude Code permissions.ask and OMP approval: prompt."
+        },
+        "omp_bare": {
+          "type": "boolean",
+          "description": "When true (requires pattern ending with ' *'), also emit the bare form without the trailing ' *' for OMP only."
+        }
+      },
+      "if": {
+        "properties": {
+          "omp_bare": { "const": true }
+        },
+        "required": ["omp_bare"]
+      },
+      "then": {
+        "properties": {
+          "pattern": {
+            "pattern": " \\*$"
+          }
+        }
+      }
+    },
+    "section": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "rules"],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/nonEmptyString",
+          "description": "Unique section identifier."
+        },
+        "comment": {
+          "$ref": "#/$defs/commentLines",
+          "description": "Leading OMP comment lines for this section."
+        },
+        "rules": {
+          "type": "array",
+          "description": "Explicit command rules in this section.",
+          "items": {
+            "$ref": "#/$defs/rule"
+          }
+        },
+        "protected_env_vars": {
+          "$ref": "#/$defs/nonEmptyStringList",
+          "description": "Environment variable names whose unset (*unset *VAR*) and assignment (*VAR=*) are denied."
+        },
+        "footer_comment": {
+          "$ref": "#/$defs/commentLines",
+          "description": "Trailing OMP comment lines for this section."
+        }
+      },
+      "anyOf": [
+        {
+          "properties": {
+            "rules": { "minItems": 1 }
+          }
+        },
+        {
+          "required": ["protected_env_vars"],
+          "properties": {
+            "protected_env_vars": { "minItems": 1 }
+          }
+        }
+      ]
+    },
+    "promptWord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["word"],
+      "properties": {
+        "word": {
+          "$ref": "#/$defs/nonEmptyString",
+          "description": "Subcommand word matched as '*<binary> <word> *' and '*<binary> * <word> *'."
+        },
+        "omp_bare": {
+          "type": "boolean",
+          "description": "When true, also emit '*<binary> <word>' and '*<binary> * <word>' for OMP only."
+        }
+      }
+    },
+    "cliFamily": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "binaries"],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/nonEmptyString",
+          "description": "Unique CLI family identifier."
+        },
+        "binaries": {
+          "$ref": "#/$defs/nonEmptyStringList",
+          "minItems": 1,
+          "description": "CLI binary names and aliases expanded identically (e.g. ['vercel', 'vc'])."
+        },
+        "comment": {
+          "$ref": "#/$defs/commentLines",
+          "description": "OMP comment lines emitted before this family's prompt rules."
+        },
+        "deny_commands": {
+          "$ref": "#/$defs/nonEmptyStringList",
+          "description": "Subcommand clauses denied in '*<bin> <clause>*', '*<bin> * <clause>*' and '*<bin>@* <clause>*' forms."
+        },
+        "deny_api_delete": {
+          "type": "boolean",
+          "description": "When true, also deny all clauses listed in top-level api_delete_clauses."
+        },
+        "prompt_bare": {
+          "type": "boolean",
+          "description": "When true, prompt on '*<bin>' (plus bare '<bin>' for OMP)."
+        },
+        "prompt_path_prefixes": {
+          "$ref": "#/$defs/nonEmptyStringList",
+          "description": "Path argument prefixes that trigger a prompt ('*<bin> <prefix>*')."
+        },
+        "prompt_pinned": {
+          "type": "boolean",
+          "description": "When true, prompt on version-pinned invocations ('*<bin>@*')."
+        },
+        "prompt_flags": {
+          "$ref": "#/$defs/nonEmptyStringList",
+          "description": "Flags that trigger a prompt in '*<bin> <flag>*' and '*<bin> * <flag>*' forms."
+        },
+        "prompt_words": {
+          "type": "array",
+          "description": "Whole-word subcommands requiring a trailing space so partial prefixes do not match.",
+          "items": {
+            "$ref": "#/$defs/promptWord"
+          }
+        },
+        "prompt_verbs": {
+          "$ref": "#/$defs/nonEmptyStringList",
+          "description": "Write/mutating verbs that trigger a prompt in '*<bin> <verb>*' and '*<bin> * <verb>*' forms."
+        },
+        "prompt_api_flags": {
+          "$ref": "#/$defs/nonEmptyStringList",
+          "description": "Flags passed to '<bin> api' that indicate a write/mutation ('*<bin> api *<flag>' and '*<bin> * api *<flag>')."
+        }
+      },
+      "anyOf": [
+        { "required": ["deny_commands"], "properties": { "deny_commands": { "minItems": 1 } } },
+        { "required": ["deny_api_delete"], "properties": { "deny_api_delete": { "const": true } } },
+        { "required": ["prompt_bare"], "properties": { "prompt_bare": { "const": true } } },
+        { "required": ["prompt_path_prefixes"], "properties": { "prompt_path_prefixes": { "minItems": 1 } } },
+        { "required": ["prompt_pinned"], "properties": { "prompt_pinned": { "const": true } } },
+        { "required": ["prompt_flags"], "properties": { "prompt_flags": { "minItems": 1 } } },
+        { "required": ["prompt_words"], "properties": { "prompt_words": { "minItems": 1 } } },
+        { "required": ["prompt_verbs"], "properties": { "prompt_verbs": { "minItems": 1 } } },
+        { "required": ["prompt_api_flags"], "properties": { "prompt_api_flags": { "minItems": 1 } } }
+      ]
+    }
+  }
+}
