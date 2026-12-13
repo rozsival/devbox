@@ -90,8 +90,8 @@ commit:
 # nothing broader than the scoped PATs and App keys exists. These rules catch
 # the obvious reach past that: the human GitHub login, the keychain, the vault,
 # cloud consoles, and history or data destruction.
-# Generated from guardrails/spec.json by `make build` - edit that file, not this block.
 bash:
+  # Generated from guardrails/spec.json by `make build` - edit that file, not this block.
   patterns:
     # The human GitHub login. The agent's `gh` is the shim's scoped token; these
     # read, replace or reconfigure the account-wide one. Plain `gh auth status`
@@ -134,8 +134,6 @@ bash:
       approval: deny
     - match: '*env --unset*'
       approval: deny
-    - match: '*env -i *'
-      approval: prompt
     - match: '*unset *GIT_CONFIG_GLOBAL*'
       approval: deny
     - match: '*unset *GIT_SSH_COMMAND*'
@@ -162,10 +160,6 @@ bash:
       approval: deny
     - match: '*git credential-osxkeychain*'
       approval: deny
-    - match: 'op *'
-      approval: prompt
-    - match: 'op'
-      approval: prompt
     # GitHub surfaces no agent session should touch.
     - match: 'gh repo delete*'
       approval: deny
@@ -177,17 +171,7 @@ bash:
       approval: deny
     - match: 'gh api --method DELETE *'
       approval: deny
-    - match: 'gh workflow run *'
-      approval: prompt
     # Cloud and infrastructure: a person decides.
-    - match: 'gcloud *'
-      approval: prompt
-    - match: 'gcloud'
-      approval: prompt
-    - match: '*terraform apply*'
-      approval: prompt
-    - match: '*terraform import*'
-      approval: prompt
     - match: '*terraform destroy*'
       approval: deny
     # History and data destruction. --force-with-lease is deliberately left
@@ -454,6 +438,24 @@ bash:
       approval: deny
     - match: '*neonctl@* api *--method=DELETE*'
       approval: deny
+    # Prompt rules (emitted after every deny rule so OMP's ordered matching
+    # never lets a prompt preempt a deny on the same command).
+    - match: '*env -i *'
+      approval: prompt
+    - match: 'op *'
+      approval: prompt
+    - match: 'op'
+      approval: prompt
+    - match: 'gh workflow run *'
+      approval: prompt
+    - match: 'gcloud *'
+      approval: prompt
+    - match: 'gcloud'
+      approval: prompt
+    - match: '*terraform apply*'
+      approval: prompt
+    - match: '*terraform import*'
+      approval: prompt
     # Vercel, then the same rules for its `vc` alias: bare `vercel` or a path
     # deploys, `alias`/`ln` default to `set`, `sandbox` is paid remote compute,
     # and `--add`/`--remove`/`--restore` write through otherwise-read commands.
