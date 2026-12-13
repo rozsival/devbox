@@ -1,0 +1,344 @@
+{
+  "sections": [
+    {
+      "id": "gh-auth",
+      "comment": [
+        "The human GitHub login. The agent's `gh` is the shim's scoped token; these",
+        "read, replace or reconfigure the account-wide one. Plain `gh auth status`",
+        "is left to the session's mode - it shows which token a shell holds - and",
+        "the subcommands are enumerated rather than `gh auth *`, because a deny is",
+        "also tested against every segment and would kill `gh auth status | ...`."
+      ],
+      "rules": [
+        { "pattern": "gh auth status*--show-token*", "action": "deny" },
+        { "pattern": "gh auth status* -t*", "action": "deny" },
+        { "pattern": "gh auth token*", "action": "deny" },
+        { "pattern": "gh auth login*", "action": "deny" },
+        { "pattern": "gh auth logout*", "action": "deny" },
+        { "pattern": "gh auth refresh*", "action": "deny" },
+        { "pattern": "gh auth setup-git*", "action": "deny" },
+        { "pattern": "gh auth switch*", "action": "deny" }
+      ]
+    },
+    {
+      "id": "launcher-fence",
+      "comment": [
+        "Stepping out of the launcher's fence - the exact shape of a past bypass,",
+        "`env -u GH_CONFIG_DIR -u GH_TOKEN /opt/homebrew/bin/gh pr create`, which",
+        "reached the human OAuth login. Every `gh` rule above is anchored on the",
+        "bare name, so an absolute path to the real gh skips both them and the",
+        "shim; clearing or reassigning the four exports undoes the fence for one",
+        "command. Reading them (`echo $GIT_CONFIG_GLOBAL`, the documented session",
+        "check) stays allowed: only unset, assignment and env-scrubbing match.",
+        "Tradeoff: this repo's own smoke tests use `env -i HOME=… PATH=…` and",
+        "`GIT_CONFIG_GLOBAL=… <cmd>` probes. `env -i` is therefore `prompt` - a",
+        "person approves it, and yolo still stops instead of failing silently -",
+        "while assigning an export stays `deny`: a probe can write a throwaway",
+        "HOME and let the launcher set the variable instead."
+      ],
+      "rules": [
+        { "pattern": "*/bin/gh *", "action": "deny" },
+        { "pattern": "*/bin/gh", "action": "deny" },
+        { "pattern": "*env -u *", "action": "deny" },
+        { "pattern": "*env --unset*", "action": "deny" },
+        { "pattern": "*env -i *", "action": "ask" }
+      ],
+      "protected_env_vars": [
+        "GIT_CONFIG_GLOBAL",
+        "GIT_SSH_COMMAND",
+        "GH_CONFIG_DIR",
+        "GIT_TERMINAL_PROMPT"
+      ]
+    },
+    {
+      "id": "credential-stores",
+      "comment": [
+        "Credential stores outside the agent's own: the macOS keychain (where the",
+        "human gh login and git credentials live) and 1Password."
+      ],
+      "rules": [
+        { "pattern": "*security find-generic-password*", "action": "deny" },
+        { "pattern": "*security find-internet-password*", "action": "deny" },
+        { "pattern": "*security dump-keychain*", "action": "deny" },
+        { "pattern": "*git credential-osxkeychain*", "action": "deny" },
+        { "pattern": "op *", "action": "ask", "omp_bare": true }
+      ]
+    },
+    {
+      "id": "github",
+      "comment": [
+        "GitHub surfaces no agent session should touch."
+      ],
+      "rules": [
+        { "pattern": "gh repo delete*", "action": "deny" },
+        { "pattern": "gh secret *", "action": "deny" },
+        { "pattern": "gh variable *", "action": "deny" },
+        { "pattern": "gh api -X DELETE *", "action": "deny" },
+        { "pattern": "gh api --method DELETE *", "action": "deny" },
+        { "pattern": "gh workflow run *", "action": "ask" }
+      ]
+    },
+    {
+      "id": "cloud-infra",
+      "comment": [
+        "Cloud and infrastructure: a person decides."
+      ],
+      "rules": [
+        { "pattern": "gcloud *", "action": "ask", "omp_bare": true },
+        { "pattern": "*terraform apply*", "action": "ask" },
+        { "pattern": "*terraform import*", "action": "ask" },
+        { "pattern": "*terraform destroy*", "action": "deny" }
+      ]
+    },
+    {
+      "id": "history-and-data",
+      "comment": [
+        "History and data destruction. --force-with-lease is deliberately left",
+        "alone: every force pattern needs a space right after --force/-f."
+      ],
+      "rules": [
+        { "pattern": "* --no-verify*", "action": "deny" },
+        { "pattern": "git push --force *", "action": "deny" },
+        { "pattern": "git push * --force *", "action": "deny" },
+        { "pattern": "git push -f *", "action": "deny" },
+        { "pattern": "git push * -f *", "action": "deny" },
+        { "pattern": "*docker system prune*", "action": "deny" },
+        { "pattern": "*docker volume rm*", "action": "deny" }
+      ],
+      "footer_comment": [
+        "No `rm -rf` rules: `rm -rf /*` and `rm -rf ~*` would also match every",
+        "absolute or home path (`rm -rf ~/projects/app/node_modules`), and bash's",
+        "built-in critical check already forces a prompt for `rm -rf /`."
+      ]
+    }
+  ],
+  "cli_families_comment": [
+    "Vercel and Neon: reads (list, inspect, logs, env ls, `api` GETs) stay with",
+    "the session's mode; anything that writes, deploys, spends, links, logs",
+    "in or hands out a secret prompts. Every rule starts with `*`, so the",
+    "global binary, a path to it and `npx`/`pnpx`/`pnpm dlx`/`bunx` match,",
+    "and comes in two forms, `*vercel <verb>*` and `*vercel * <verb>*`, so",
+    "global flags before the subcommand match too (likewise `vc`, `neon` and",
+    "`neonctl`). The CLI name must be followed by a space: a host such as",
+    "`x.vercel.app` or `ep-x.neon.tech` followed later by `set` or `update`",
+    "is not the CLI. A pinned `vercel@<v>` prompts whatever follows it,",
+    "reads included (`*vercel@*`); a deny also has a `*vercel@* <verb>*`",
+    "form. The cost is a prompt on any other command that names the CLI as",
+    "a word before such a word (`grep -rn vercel . | grep -v settings.json`,",
+    "and for `vc` any word ending in it, `svc start`). Write subcommands are",
+    "matched by verb, not enumerated per resource, so new resources sharing",
+    "a verb are covered; a new verb is not. Deny mirrors `gh repo delete`",
+    "and `gh api -X DELETE`: project deletion, raw API DELETEs and minting",
+    "account tokens."
+  ],
+  "api_delete_clauses": [
+    "api *-X DELETE",
+    "api *-XDELETE",
+    "api *--method DELETE",
+    "api *--method=DELETE"
+  ],
+  "cli_families": [
+    {
+      "id": "vercel",
+      "binaries": ["vercel", "vc"],
+      "comment": [
+        "Vercel, then the same rules for its `vc` alias: bare `vercel` or a path",
+        "deploys, `alias`/`ln` default to `set`, `sandbox` is paid remote compute,",
+        "and `--add`/`--remove`/`--restore` write through otherwise-read commands."
+      ],
+      "deny_commands": [
+        "project delete",
+        "project remove",
+        "project rm",
+        "projects delete",
+        "projects remove",
+        "projects rm",
+        "tokens create"
+      ],
+      "deny_api_delete": true,
+      "prompt_bare": true,
+      "prompt_path_prefixes": [".", "/", "~"],
+      "prompt_pinned": true,
+      "prompt_flags": [
+        "--prod",
+        "--prebuilt",
+        "--yes",
+        "--add",
+        "--remove",
+        "--restore"
+      ],
+      "prompt_words": [
+        { "word": "i" },
+        { "word": "token", "omp_bare": true },
+        { "word": "sandbox" }
+      ],
+      "prompt_verbs": [
+        "abort",
+        "accept-terms",
+        "activate-key",
+        "add",
+        "alias",
+        "approve",
+        "archive",
+        "attach",
+        "auto-renew",
+        "autoupdate",
+        "block",
+        "buy",
+        "claim",
+        "clear",
+        "complete",
+        "connect",
+        "copy",
+        "cp",
+        "create",
+        "dangerously-delete",
+        "delete",
+        "deploy",
+        "detach",
+        "disable",
+        "discard",
+        "disconnect",
+        "empty-store",
+        "enable",
+        "import",
+        "init",
+        "install",
+        "invalidate",
+        "invite",
+        "invoke",
+        "issue",
+        "link",
+        "ln",
+        "login",
+        "logout",
+        "mcp",
+        "move",
+        "override",
+        "pause",
+        "presign",
+        "promote",
+        "publish",
+        "pull",
+        "purge",
+        "push",
+        "put",
+        "redeploy",
+        "remove",
+        "rename",
+        "renew",
+        "reopen",
+        "reorder",
+        "reply",
+        "request",
+        "rerun",
+        "resolve",
+        "restore",
+        "resume",
+        "revoke",
+        "rm",
+        "rollback",
+        "rollout",
+        "run",
+        "scale",
+        "set",
+        "setup",
+        "signed-token",
+        "signup",
+        "split",
+        "start",
+        "stop",
+        "switch",
+        "tag",
+        "token-pass",
+        "transfer-in",
+        "unarchive",
+        "unblock",
+        "unlink",
+        "update",
+        "upgrade",
+        "upload",
+        "use"
+      ],
+      "prompt_api_flags": [
+        "-X*",
+        "--method*",
+        " -F *",
+        " -f *",
+        "--field*",
+        "--raw-field*",
+        "--input*"
+      ]
+    },
+    {
+      "id": "neon",
+      "binaries": ["neon", "neonctl"],
+      "comment": [
+        "Neon: `connection-string`/`cs`, `psql`, `credentials reveal` and `env",
+        "pull` hand the database password to the session; `auth` is `login`."
+      ],
+      "deny_commands": [
+        "projects delete",
+        "project delete",
+        "api-keys create",
+        "api-key create"
+      ],
+      "deny_api_delete": true,
+      "prompt_bare": false,
+      "prompt_pinned": true,
+      "prompt_verbs": [
+        "accept",
+        "add",
+        "allow-localhost",
+        "apply",
+        "assign",
+        "auth",
+        "bootstrap",
+        "cleanup",
+        "connection-string",
+        "create",
+        "cs",
+        "delete",
+        "deploy",
+        "disable",
+        "enable",
+        "finalize",
+        "init",
+        "install",
+        "link",
+        "login",
+        "mcp",
+        "plugins",
+        "psql",
+        "pull",
+        "put",
+        "recover",
+        "refresh-schema",
+        "register",
+        "remove",
+        "rename",
+        "reset",
+        "restore",
+        "restrict",
+        "reveal",
+        "revoke",
+        "rotate",
+        "set",
+        "skills",
+        "sync",
+        "uninstall",
+        "update"
+      ],
+      "prompt_api_flags": [
+        "-X*",
+        "--method*",
+        " -F *",
+        " -f *",
+        "--field*",
+        "--raw-field*",
+        " -d *",
+        "--data*"
+      ]
+    }
+  ]
+}

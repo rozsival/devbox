@@ -21,13 +21,16 @@ PRETTIER := mise exec -- prettier --log-level warn
 # Flags, not .editorconfig, so the style cannot drift with an editor setting.
 SHFMT := shfmt -i 2
 
-.PHONY: help build fmt lint check fmt-check build-check
+.PHONY: help build build-guardrails fmt lint check fmt-check build-check
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
 
-build: ## Generate bin/devbox from cli/ with bashly
+build: build-guardrails ## Generate bin/devbox from cli/ and agent guardrails from guardrails/
 	bashly generate --quiet
+
+build-guardrails:
+	python3 guardrails/generate.py
 
 fmt: ## Format shell (shfmt), Markdown and YAML (prettier)
 	$(SHFMT) -w $(SH_SRC)
@@ -56,3 +59,4 @@ build-check:
 	tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
 	BASHLY_TARGET_DIR="$$tmp" bashly generate --quiet; \
 	cmp -s bin/devbox "$$tmp/devbox" || { echo 'bin/devbox does not match cli/: run make build' >&2; exit 1; }
+	python3 guardrails/generate.py --check

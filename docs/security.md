@@ -177,7 +177,9 @@ An agent's own command allowlist — forbidding `op`, `gcloud` and similar — i
 subverted agent can call the same APIs through an SDK without either binary. The boundary is what each credential can
 do.
 
-`home/.claude/settings.json` ships exactly such a guardrail for Claude Code, the primary agent: `permissions.deny` and
+`home/.claude/settings.json` ships exactly such a guardrail for Claude Code, the primary agent (both presets' rule lists
+are generated from the single declarative spec in `guardrails/spec.json` by `make build` — edit that file, not the
+generated lists): `permissions.deny` and
 `permissions.ask` rules, written `Bash(<pattern>)`, that deny `gh auth token|login|…`, an absolute-path `gh`
 (`*/bin/gh *` — past the shim), unsetting or reassigning the launcher's exports (`env -u`, `unset GIT_CONFIG_GLOBAL`,
 `GH_CONFIG_DIR=…`; reading them stays allowed; `env -i` asks instead, since this repo's own smoke tests use it), keychain
