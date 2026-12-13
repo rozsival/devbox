@@ -141,14 +141,16 @@ new boundary to audit each time. SSH forwarding needs no configuration and inher
 ### Does the container get its own IP on the Tailnet?
 
 No — it sits on Docker's default bridge (`docker0`); the Tailnet terminates on the host, DNATing in. Outbound internet
-works normally; outbound over the Tailnet overlay and to private/link-local LAN ranges does not —
-`devbox-docker-firewall` drops every new connection from `docker0` through `tailscale0`, to a Tailscale address, or to
-RFC 1918 / link-local / IPv6 ULA ranges (except LAN DNS on port 53), so a peer can reach the Devbox but the Devbox can't
-reach a peer's Tailscale or LAN address, or other LAN hosts, except the TCP services `.env`'s `DEVBOX_TAILNET_ALLOW`
-(the local LLMs' sidecar, say, under its MagicDNS name, which `docker setup` writes into the container's hosts) and
-`DEVBOX_LAN_ALLOW` open ([Docker](docker.md#2-the-boundary)). A peer's public address stays reachable like the rest of
-the public internet, and `tailscaled`'s world-accessible LocalAPI socket can relay to Tailnet peers from a project
-container — both accepted limits ([Security Model](security.md#-accepted-limits)).
+works normally; outbound over the Tailnet overlay and to the LAN does not — `devbox-docker-firewall` drops every new
+connection from `docker0` through `tailscale0`, to a Tailscale address, to RFC 1918 / link-local / IPv6 ULA / on-link
+global IPv6 ranges (except LAN DNS on port 53), or to multicast/broadcast (`224.0.0.0/4`, `255.255.255.255`,
+`ff00::/8`), so a peer can reach the Devbox but the Devbox can't reach a peer's Tailscale or LAN address, other LAN
+hosts, or ports published by the host's root Docker daemon (DNATed to RFC 1918 container addresses), except the TCP
+services `.env`'s `DEVBOX_TAILNET_ALLOW` (the local LLMs' sidecar, say, under its MagicDNS name, which `docker setup`
+writes into the container's hosts) and `DEVBOX_LAN_ALLOW` open ([Docker](docker.md#2-the-boundary)). A peer's public
+address (or a routed global IPv6 subnet on another VLAN) stays reachable like the rest of the public internet, and
+`tailscaled`'s world-accessible LocalAPI socket can relay to Tailnet peers from a project container — both accepted
+limits ([Security Model](security.md#-accepted-limits)).
 
 ### Is IPv6 published?
 
