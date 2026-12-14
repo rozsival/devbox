@@ -28,5 +28,8 @@ launcher. If it is empty, git and `gh` are not fenced: stop and tell the user be
   key here either; an error naming the token broker is a host-side problem for the user to fix, not one to work around.
 - **Secrets:** there is no 1Password (`op`) and no `gcloud`. A file that a vault renders (such as `.env.local` from
   `op inject`) has to be generated on the laptop and copied in: ask the user.
+- **MCP servers:** no server holding the user's own data (their memory, mail, calendar, files) is connected here, on
+  purpose. If instructions tell you to call one, carry on without it and say so. Never add such a server, its token or
+  a firewall exception for it.
 
 For how-tos (Docker patterns, ports, missing tools, auth failures), read the `devbox-runtime` skill.

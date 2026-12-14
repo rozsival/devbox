@@ -302,6 +302,11 @@ The entries — name, URL and helper — are per machine: they live in those use
 them. Add them on each machine where the agents should reach the server, and put the server's token in that machine's
 `secrets.env`. Use the same server name in both, since the name picks the variable.
 
+> [!WARNING]
+> "Each machine" doesn't mean both for every server. One that fronts your own data — an agent memory, mail, calendar,
+> files — belongs on the laptop only, never in the Devbox: every process there reads the token, and nothing an agent
+> reads there is kept from leaving ([Security](security.md#-deliberate-boundaries)).
+
 **Claude Code** passes the server's name to the helper as `CLAUDE_CODE_MCP_SERVER_NAME`, so the command needs none. Add
 the entry at user scope: a `headersHelper` at project or local scope runs only in a folder you trusted.
 
