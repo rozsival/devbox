@@ -14,34 +14,34 @@ ARG HOST_GID=1000
 # renovate: datasource=github-releases depName=herdr packageName=herdrdev/herdr
 ARG HERDR_VERSION=0.9.5
 # renovate: datasource=github-releases depName=nvm packageName=nvm-sh/nvm
-ARG NVM_VERSION=0.41.0
+ARG NVM_VERSION=0.42.0
 # NODE_VERSION is the default Node; NODE_MAINTENANCE_VERSION is the previous LTS,
 # kept installed for `nvm use` until its end of life (renovate.json holds it on
 # its major).
 # renovate: datasource=node-version depName=node versioning=node
-ARG NODE_VERSION=26.13.1
+ARG NODE_VERSION=26.15.0
 # renovate: datasource=node-version depName=node versioning=node
-ARG NODE_MAINTENANCE_VERSION=24.22.3
+ARG NODE_MAINTENANCE_VERSION=24.24.0
 # renovate: datasource=npm depName=pnpm
-ARG PNPM_VERSION=12.21.0
+ARG PNPM_VERSION=12.29.0
 # renovate: datasource=npm depName=corepack
-ARG COREPACK_VERSION=0.36.0
+ARG COREPACK_VERSION=0.37.0
 # renovate: datasource=github-tags depName=rustup packageName=rust-lang/rustup
 ARG RUSTUP_VERSION=1.29.3
 # renovate: datasource=github-releases depName=rust packageName=rust-lang/rust
-ARG RUST_VERSION=1.100.0
+ARG RUST_VERSION=1.100.1
 # renovate: datasource=ruby-version depName=ruby versioning=ruby
 ARG RUBY_VERSION=4.0.10
 # renovate: datasource=github-releases depName=gh packageName=cli/cli
-ARG GH_VERSION=2.105.0
+ARG GH_VERSION=2.107.0
 # renovate: datasource=github-releases depName=lazygit packageName=jesseduffield/lazygit
-ARG LAZYGIT_VERSION=0.66.3
+ARG LAZYGIT_VERSION=0.68.0
 # renovate: datasource=github-releases depName=worktrunk packageName=max-sixty/worktrunk
-ARG WORKTRUNK_VERSION=0.83.0
+ARG WORKTRUNK_VERSION=0.85.1
 # renovate: datasource=github-releases depName=terraform packageName=hashicorp/terraform
-ARG TERRAFORM_VERSION=1.17.2
+ARG TERRAFORM_VERSION=1.17.3
 # renovate: datasource=github-releases depName=shellcheck packageName=koalaman/shellcheck
-ARG SHELLCHECK_VERSION=0.11.0
+ARG SHELLCHECK_VERSION=0.12.0
 # Client only - the daemon lives on the host as the `dev` user (docs/docker.md).
 # Keep DOCKER_CLI_VERSION equal to the host daemon's version; compose refuses to
 # talk to an API newer than the server it reaches. Renovate therefore opens this
@@ -49,7 +49,7 @@ ARG SHELLCHECK_VERSION=0.11.0
 # renovate: datasource=github-tags depName=docker-cli packageName=docker/cli
 ARG DOCKER_CLI_VERSION=29.9.0
 # renovate: datasource=github-releases depName=docker-compose packageName=docker/compose
-ARG DOCKER_COMPOSE_VERSION=5.8.0
+ARG DOCKER_COMPOSE_VERSION=5.8.1
 # renovate: datasource=github-releases depName=docker-buildx packageName=docker/buildx
 ARG DOCKER_BUILDX_VERSION=0.39.1
 
