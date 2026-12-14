@@ -178,7 +178,9 @@ register on GitHub - already your normal, registered laptop keys.
    works but overrides every identity's own, killing the per-directory choice. Add an `MCP_TOKEN_<NAME>` per MCP
    server that takes a static bearer token (`docs/secrets.md#-mcp-server-tokens`) and check each with
    `mcp-token --check <name>`, never the plain form, which prints the token; the server entries themselves go in
-   each agent's user config on each machine (`docs/toolchain.md#-mcp-server-tokens`).
+   each agent's user config on each machine (`docs/toolchain.md#-mcp-server-tokens`). Never connect a server
+   fronting the user's own data (an agent memory, mail, calendar, files) in the Devbox - laptop only
+   (`docs/security.md#-deliberate-boundaries`).
 3. Log the agents in once from a pane: `/login` in `omp` and in `claude` - subscriptions, no API key needed. Anything else in `~/.config/devbox/secrets.env` (mode 600) is optional,
    project-shared `KEY=value` pairs - a model API key only for a provider used by key. Every shell sources it,
    interactive or not. Never put one project's secrets here; those go in that project's `.env`. `claude-launcher`
