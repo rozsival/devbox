@@ -3,4 +3,4 @@
 
 [tools]
 node = "26"
-"npm:prettier" = "3.10.1"
+"npm:prettier" = "3.10.3"
