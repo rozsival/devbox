@@ -97,6 +97,7 @@ printf 'GH_HOST=%s\n' "${GH_HOST-<unset>}"
 printf 'GIT_CONFIG_GLOBAL=%s\n' "${GIT_CONFIG_GLOBAL-<unset>}"
 printf 'GH_CONFIG_DIR=%s\n' "${GH_CONFIG_DIR-<unset>}"
 printf 'ARGS=%s\n' "$*"
+for a in "$@"; do printf 'ARG<%s>\n' "${a}"; done
 SPY
 chmod +x "${REAL_BIN}/gh"
 
@@ -287,5 +288,68 @@ assert_exit 0 "${RUN_RC}" "non-fenced gh runs normally"
 assert_contains "${RUN_OUT}" "GIT_CONFIG_GLOBAL=<unset>" "non-fenced gh leaves GIT_CONFIG_GLOBAL unset"
 assert_contains "${RUN_OUT}" "GH_TOKEN=pat_work" "non-fenced gh uses PAT"
 assert_eq "0" "$(wc -l <"${CRED_LOG}" | tr -d ' ')" "non-fenced gh does not call credential helper"
+
+# -- 5. Co-author attribution on what an agent posts ---------------------------
+TRAILER_WORK='Co-authored-by: Jane Work <jane@work.example>'
+WIDGET="${HOME}/projects/work/acme-widget"
+
+test_start "agent PR body and comments get the tree identity as co-author"
+run_agent_gh "${WIDGET}" pr create --title 'feat: x' --body 'Adds x.'
+assert_exit 0 "${RUN_RC}" "pr create --body"
+assert_contains "${RUN_OUT}" $'ARG<--body>\nARG<Adds x.\n\n'"${TRAILER_WORK}>" "pr create body attributed"
+assert_contains "${RUN_OUT}" $'ARG<--title>\nARG<feat: x>' "other flags kept"
+
+run_agent_gh "${WIDGET}" pr comment 7 -b 'LGTM'
+assert_contains "${RUN_OUT}" $'ARG<LGTM\n\n'"${TRAILER_WORK}>" "pr comment -b attributed"
+
+run_agent_gh "${WIDGET}" pr review 7 --comment --body='Two nits.'
+assert_contains "${RUN_OUT}" $'ARG<Two nits.\n\n'"${TRAILER_WORK}>" "pr review --body= attributed"
+
+run_agent_gh "${WIDGET}" pr review 7 --approve
+assert_eq "ARGS=pr review 7 --approve" "$(grep '^ARGS=' <<<"${RUN_OUT}")" "no body, nothing added"
+
+printf 'From a file.\n' >"${TEST_TMP}/body.md"
+run_agent_gh "${WIDGET}" issue comment 3 --body-file "${TEST_TMP}/body.md"
+assert_contains "${RUN_OUT}" $'ARG<--body>\nARG<From a file.\n\n'"${TRAILER_WORK}>" "--body-file read and attributed"
+assert_not_contains "${RUN_OUT}" "ARG<--body-file>" "--body-file replaced by --body"
+
+: >"${CRED_LOG}"
+run env -i HOME="${HOME}" PATH="${BASE_PATH}" GIT_CONFIG_GLOBAL="${AGENT_GITCONFIG}" \
+  STUB_CRED_LOG="${CRED_LOG}" STUB_CRED_TOKEN="ghs_bot_tok" \
+  /bin/bash -c 'cd "$1" && printf "From stdin." | "$2" pr comment 7 -F -' _ "${WIDGET}" "${AGENT_DIR}/gh"
+assert_contains "${RUN_OUT}" $'ARG<From stdin.\n\n'"${TRAILER_WORK}>" "-F - reads stdin"
+
+run_agent_gh "${WIDGET}" pr comment 7 --body $'Already.\n\nco-authored-by: jane work <jane@work.example>'
+assert_not_contains "${RUN_OUT}" "${TRAILER_WORK}" "an existing trailer is not repeated"
+
+run_agent_gh "${WIDGET}" pr comment 7 --body-file "${TEST_TMP}/missing.md"
+assert_contains "${RUN_OUT}" $'ARG<--body-file>\nARG<'"${TEST_TMP}/missing.md>" "unreadable file passed on for gh to report"
+
+run_agent_gh "${WIDGET}" pr list --search 'body'
+assert_eq "ARGS=pr list --search body" "$(grep '^ARGS=' <<<"${RUN_OUT}")" "other subcommands untouched"
+
+test_start "agent gh api body fields on pulls and issues get the co-author"
+run_agent_gh "${WIDGET}" api -X POST 'repos/{owner}/{repo}/pulls/7/comments/99/replies' -f body='Fixed.'
+assert_contains "${RUN_OUT}" $'ARG<-f>\nARG<body=Fixed.\n\n'"${TRAILER_WORK}>" "review reply attributed"
+
+printf 'Long reply.\n' >"${TEST_TMP}/reply.md"
+run_agent_gh "${WIDGET}" api repos/acme/widget/issues/7/comments -F body=@"${TEST_TMP}/reply.md" -F draft=false
+assert_contains "${RUN_OUT}" $'ARG<-f>\nARG<body=Long reply.\n\n'"${TRAILER_WORK}>" "-F body=@file read and attributed"
+assert_contains "${RUN_OUT}" $'ARG<-F>\nARG<draft=false>' "other typed fields kept"
+
+run_agent_gh "${WIDGET}" api repos/acme/widget/releases -f body='Notes.'
+assert_not_contains "${RUN_OUT}" "${TRAILER_WORK}" "endpoints outside pulls and issues untouched"
+
+run_agent_gh "${WIDGET}" api graphql -f query='mutation { x }'
+assert_not_contains "${RUN_OUT}" "${TRAILER_WORK}" "graphql untouched"
+
+test_start "the co-author follows the tree, and only agent sessions get one"
+run_agent_gh "${HOME}" issue create --title t --body 'Personal.'
+assert_contains "${RUN_OUT}" $'ARG<Personal.\n\nCo-authored-by: Jane Personal <jane@personal.example>>' "default identity outside every tree"
+
+run env -i HOME="${HOME}" PATH="${BASE_PATH}" STUB_CRED_LOG="${CRED_LOG}" \
+  /bin/bash -c 'cd "$1" && shift && exec "$@"' _ "${WIDGET}" "${AGENT_DIR}/gh" pr comment 7 --body 'Mine.'
+assert_contains "${RUN_OUT}" "ARGS=pr comment 7 --body Mine." "your own gh is left alone"
+assert_not_contains "${RUN_OUT}" "Co-authored-by" "no trailer outside an agent session"
 
 finish_suite "test_gh_shim.sh"

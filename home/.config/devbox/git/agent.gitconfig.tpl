@@ -26,8 +26,21 @@
 
 # The author of every agent commit, outside the trees the includes at the end
 # claim: the identity's App bot, the only principal an agent pushes as - the
-# author is visibly not you.
+# author is visibly not you. Beside it `devbox.coauthor`, you: the identity's
+# own name and email, which the hook below credits.
 @DEFAULT_AUTHOR@
+
+# Every agent commit credits the person who started the agent: a
+# `Co-authored-by: <devbox.coauthor>` trailer, added unless the message already
+# carries it (so an amend does not add a second). A config-based hook (git >=
+# 2.54; older versions ignore the section) runs beside the repository's own
+# hooks - .git/hooks, husky's core.hooksPath - instead of replacing them, and
+# `--no-verify` skips pre-commit and commit-msg, not this one. `f` exists
+# because git appends the hook's arguments to the command: $1 is the message
+# file. The gh shim adds the same trailer to PRs and comments an agent posts.
+[hook "devbox-coauthor"]
+	event = prepare-commit-msg
+	command = "f() { c=\"$(git config --get devbox.coauthor)\" && [ -n \"$c\" ] || return 0; git interpret-trailers --in-place --if-exists addIfDifferent --trailer \"Co-authored-by: $c\" \"$1\"; }; f"
 
 # Unsigned: the signing keys are yours, and never within an agent's reach.
 [commit]

@@ -26,6 +26,14 @@ load_push_env() {
   . "${REPO_ROOT}/.push.env"
 }
 
+# Whether a `git version` line names a git that reads hooks from config (2.54
+# and later) - how every agent commit credits the person who started the agent
+# (agent.gitconfig.tpl). Older versions ignore the hook without a word.
+git_has_config_hooks() {
+  [[ $1 =~ ([0-9]+)\.([0-9]+) ]] || return 1
+  ((10#${BASH_REMATCH[1]} > 2 || (10#${BASH_REMATCH[1]} == 2 && 10#${BASH_REMATCH[2]} >= 54)))
+}
+
 # perl rather than stat: BSD and GNU stat disagree on flags, and both may be on
 # a macOS PATH (coreutils' gnubin ahead of /usr/bin).
 file_mode() {

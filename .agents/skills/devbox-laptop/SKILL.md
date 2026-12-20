@@ -11,7 +11,9 @@ acceptance test - run it, fix what it names, run again; its checks are the phase
 
 Prerequisite: bash >= 4.2 - `bin/devbox` is bashly-generated and refuses to start under macOS's /bin/bash 3.2.
 `brew install bash`, so `/usr/bin/env bash` finds the Homebrew one first on the PATH. (The launchers, `gh` and `git`
-shims, credential helper and `devbox-identities` are not generated and stay bash 3.2 compatible.)
+shims, credential helper and `devbox-identities` are not generated and stay bash 3.2 compatible.) And git >= 2.54
+(`brew install git`, ahead of `/usr/bin`): agent commits credit you as co-author through a config-based hook that
+macOS's own git ignores.
 
 Blocks, rationale: `docs/installation.md` (key, ssh config), `docs/git.md` (identities, agent override, signing).
 Read the needed section, not retyped, so a changed default gets picked up, not reintroduced.

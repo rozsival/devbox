@@ -295,6 +295,8 @@ checks, on either side, that the symlinks are still symlinks.
 
 - **Author**: the identity's App bot (`<app-slug>[bot]`), since the App's token is what pushes and the author is visibly
   not you.
+- **Co-author**: `devbox.coauthor` (your own `name <email>` for the tree) and the `devbox-coauthor` hook that puts it
+  in a `Co-authored-by:` trailer on every commit — [Co-author](#co-author).
 - **Unsigned**: `commit.gpgsign = false`, `tag.gpgsign = false` — keys are yours, out of an agent's reach.
 - **HTTPS rewrite**: one `[url "https://<host>/"]` block per forge host any identity names, covering `git@<host>:`, the
   user-less `<host>:` form an ssh config with `User git` allows, `ssh://git@<host>/`, and (on `github.com`) the `gh:`
@@ -319,6 +321,38 @@ checks, on either side, that the symlinks are still symlinks.
   `agent-<slug>.gitconfig` per identity that claims a `dir` — every one of them, including those inheriting the default
   author, because git applies _every_ matching `includeIf` and a tree nested inside another would otherwise keep the
   outer identity's author — and deletes any left over from a renamed or dropped identity.
+
+### Co-author
+
+The bot is the author of what an agent makes; you, the person who started the agent, are its co-author. Every agent
+commit, and every PR, issue, comment and review an agent posts with `gh`, ends in the same trailer:
+
+```text
+Co-authored-by: <name> <email>
+```
+
+`<name>` and `<email>` are the `name` and `email` of the identity that owns the tree — the identity whose commits you
+make there yourself, so GitHub credits the account that owns that email. A tree nested in another credits its own
+identity even when it shares the outer tree's bot. Nothing outside an agent session adds it.
+
+- **Commits**: `agent.gitconfig` sets `devbox.coauthor` (and each `agent-<slug>.gitconfig` overrides it for its tree)
+  and defines a config-based `prepare-commit-msg` hook, `devbox-coauthor`, that runs
+  `git interpret-trailers --if-exists addIfDifferent` with it. A config hook runs _beside_ the repository's own hooks
+  (`.git/hooks`, husky's `core.hooksPath`) rather than replacing them, `--no-verify` does not skip it, and an amend
+  does not add a second trailer. It needs git ≥ 2.54: older versions ignore the section without a word, so the image
+  builds git from source (`GIT_VERSION`), the laptop needs Homebrew's, and both doctors fail on an older one.
+- **PRs and comments**: the `gh` shim appends the trailer, after a blank line, to the text a command line carries —
+  `--body`/`-b` and `--body-file`/`-F` (a file or `-` for stdin, read and passed on as `--body`) of `pr create`,
+  `pr comment`, `pr review`, `pr edit`, `pr merge` (the merge commit's message), `issue create`, `issue comment` and
+  `issue edit`, and a `body` field (`-f`/`-F`, `-F body=@file` included) of `gh api` on a repository's `pulls` or
+  `issues` endpoints, which is how review-thread replies and PR conversation comments go. A body that already holds the
+  trailer, or no body at all (`pr review --approve`), is left alone.
+
+Not covered, by design of where the hook sits: a GraphQL mutation (`gh api graphql`), `gh api --input` JSON, text an
+agent types into `--editor` or `--web`, `pr create --fill` (whose body is the commit messages — which already carry the
+trailer for a single commit), and history rewritten without re-running the hook (`git rebase` keeps each message as it
+was). It is attribution, not enforcement: inside its own repository an agent can set `hook.devbox-coauthor.enabled =
+false` or its own `devbox.coauthor`, the same way a local `user.email` beats the agent author (note above).
 
 ### `devbox-git-credential`
 
@@ -556,6 +590,7 @@ Dotfiles laptop; `devbox doctor laptop` is what notices drift.
 | Who owns a directory                                             | `devbox-identities for ~/projects/work/<repo>`                                     | —                                                       |
 | Every resolved field for an identity                             | `devbox-identities show work`                                                      | —                                                       |
 | Inside an agent session: who git thinks it is                    | `git var GIT_AUTHOR_IDENT`                                                         | `your-agent <your-agent@users.noreply.github.com> ...`  |
+| Inside an agent session: the co-author hook is active            | `git hook list prepare-commit-msg`                                                 | `devbox-coauthor`                                       |
 | Inside an agent session: HTTPS and the helper are wired          | `git config --get credential.https://github.com.helper`                            | `!devbox-git-credential`                                |
 | Inside an agent session: the request really goes over HTTPS      | `GIT_TRACE=1 git ls-remote https://github.com/<owner>/<repo> 2>&1 \| grep -i http` | —                                                       |
 | A second identity's directory picks its own author               | `cd ~/projects/work/<repo> && git var GIT_AUTHOR_IDENT`                            | `your-app[bot] <...>`                                   |
@@ -608,7 +643,7 @@ Recognition cue: `./bin/devbox doctor laptop` reports the installed launcher no 
 Yes. Both launchers source the same `agent-launch`, so they read the same `agent.gitconfig`, the same credential helper
 and the same `gh` shim: the identity follows the tree a repository sits in, never the agent. Claude Code's own `Co-Authored-By` trailer and
 PR credit are off: the preset sets `attribution.commit` and `attribution.pr` to empty strings, since the App's bot
-already marks the work as an agent's.
+already marks the work as an agent's, and the human credit is yours: [Co-author](#co-author).
 
 ### Why does my `claude` run as me on the laptop?
 
@@ -675,7 +710,8 @@ access: every agent could then push as you.
 In an agent session, `gh` commands about one repository the identity's App is installed on use that App's installation
 token — the one its git pushes with — so PRs, issues and comments carry the same author as the commits. Your own `gh`,
 and account-wide agent commands (`gh repo list`, `gh api user`), keep the PAT. See
-[Secrets](secrets.md#agent-sessions-use-the-app).
+[Secrets](secrets.md#agent-sessions-use-the-app). You are credited as the co-author: the shim appends your
+`Co-authored-by:` trailer to what the agent posts ([Co-author](#co-author)).
 
 ### How do I add a third account?
 

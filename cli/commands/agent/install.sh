@@ -246,6 +246,9 @@ fi
 if [[ -n ${agent_context_problems} ]]; then
   while IFS= read -r line; do echo "  - ${line}"; done <<<"${agent_context_problems}"
 fi
+if ! git_has_config_hooks "$(git version 2>/dev/null || true)"; then
+  echo "  - $(command -v git || echo git) ($(git version 2>/dev/null || echo 'not found')) predates 2.54 and ignores the hook that adds Co-authored-by: <you> to agent commits - brew install git, with Homebrew's bin ahead of /usr/bin on the PATH"
+fi
 if ((identities_seeded)); then
   echo "  - Create ${identities_file}: cp ${TEMPLATE_DIR}/.config/devbox/identities.conf.example ${identities_file} and fill in one [slug] block per account (name, email, the laptop's public keys, its GitHub App directory), then re-run ./bin/devbox agent install"
 fi

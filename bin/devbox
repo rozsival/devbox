@@ -2893,6 +2893,16 @@ doctor_host() {
   *) fail "could not check ~/.config/devbox/git against the registry - run './bin/devbox bootstrap'" ;;
   esac
 
+  # The co-author trailer on agent commits is a config-based hook, which git
+  # reads from 2.54 on; the image builds one (GIT_VERSION), Ubuntu's is older.
+  local container_git
+  container_git="$(compose exec -T "${SERVICE}" git version 2>/dev/null || true)"
+  if git_has_config_hooks "${container_git}"; then
+    log_success "${container_git} credits the co-author on agent commits"
+  else
+    fail "the container's git (${container_git:-not answering}) predates 2.54 and ignores the co-author hook - agent commits go out without Co-authored-by; rebuild the image ('./bin/devbox rebuild')"
+  fi
+
   # Which machine an agent believes it is on: the devbox template imported
   # through ~/.claude/CLAUDE.md, which OMP reads through ~/.omp/agent/DEVBOX.md
   # once its config lists that file in contextFiles.extra, plus the image's
@@ -3539,6 +3549,15 @@ doctor_laptop() {
       log_success 'agent gitconfigs read-only (directory 500, files 444)'
     fi
   fi
+  # The git an agent session runs (the fenced shim execs the first other git on
+  # the PATH, the one left here): the co-author hook needs 2.54. macOS's own
+  # /usr/bin/git is older, so Homebrew's must come first.
+  laptop_git="$(git version 2>/dev/null || true)"
+  if git_has_config_hooks "${laptop_git}"; then
+    log_success "${laptop_git} ($(command -v git)) credits the co-author on agent commits"
+  else
+    fail "$(command -v git || echo git): ${laptop_git:-not found} predates 2.54 and ignores the co-author hook - agent commits go out without Co-authored-by; brew install git, with Homebrew's bin ahead of /usr/bin"
+  fi
   # A file at the pre-move path means something still points there: either
   # ./bin/devbox agent install has not run since the move, or an agent session started
   # before it is alive and its login shells keep writing your identity into it.
@@ -3836,6 +3855,14 @@ load_push_env() {
   [[ -f "${REPO_ROOT}/.push.env" ]] || return 0
   # shellcheck source=/dev/null # per-laptop, not repo content
   . "${REPO_ROOT}/.push.env"
+}
+
+# Whether a `git version` line names a git that reads hooks from config (2.54
+# and later) - how every agent commit credits the person who started the agent
+# (agent.gitconfig.tpl). Older versions ignore the hook without a word.
+git_has_config_hooks() {
+  [[ $1 =~ ([0-9]+)\.([0-9]+) ]] || return 1
+  ((10#${BASH_REMATCH[1]} > 2 || (10#${BASH_REMATCH[1]} == 2 && 10#${BASH_REMATCH[2]} >= 54)))
 }
 
 # perl rather than stat: BSD and GNU stat disagree on flags, and both may be on
@@ -4732,6 +4759,9 @@ devbox_agent_install_command() {
   fi
   if [[ -n ${agent_context_problems} ]]; then
     while IFS= read -r line; do echo "  - ${line}"; done <<<"${agent_context_problems}"
+  fi
+  if ! git_has_config_hooks "$(git version 2>/dev/null || true)"; then
+    echo "  - $(command -v git || echo git) ($(git version 2>/dev/null || echo 'not found')) predates 2.54 and ignores the hook that adds Co-authored-by: <you> to agent commits - brew install git, with Homebrew's bin ahead of /usr/bin on the PATH"
   fi
   if ((identities_seeded)); then
     echo "  - Create ${identities_file}: cp ${TEMPLATE_DIR}/.config/devbox/identities.conf.example ${identities_file} and fill in one [slug] block per account (name, email, the laptop's public keys, its GitHub App directory), then re-run ./bin/devbox agent install"
