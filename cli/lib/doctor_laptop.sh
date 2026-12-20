@@ -358,6 +358,15 @@ doctor_laptop() {
       log_success 'agent gitconfigs read-only (directory 500, files 444)'
     fi
   fi
+  # The git an agent session runs (the fenced shim execs the first other git on
+  # the PATH, the one left here): the co-author hook needs 2.54. macOS's own
+  # /usr/bin/git is older, so Homebrew's must come first.
+  laptop_git="$(git version 2>/dev/null || true)"
+  if git_has_config_hooks "${laptop_git}"; then
+    log_success "${laptop_git} ($(command -v git)) credits the co-author on agent commits"
+  else
+    fail "$(command -v git || echo git): ${laptop_git:-not found} predates 2.54 and ignores the co-author hook - agent commits go out without Co-authored-by; brew install git, with Homebrew's bin ahead of /usr/bin"
+  fi
   # A file at the pre-move path means something still points there: either
   # ./bin/devbox agent install has not run since the move, or an agent session started
   # before it is alive and its login shells keep writing your identity into it.

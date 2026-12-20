@@ -19,6 +19,7 @@ Each version lives in one place, the `ARG` named below; the `Dockerfile` is the 
 
 | Tool                  | Pinned by                  | Installed as                                                           |
 | --------------------- | -------------------------- | ---------------------------------------------------------------------- |
+| `git`                 | `GIT_VERSION`              | built from source into `/usr/local`, ahead of Ubuntu's `/usr/bin/git`  |
 | `herdr`               | `HERDR_VERSION`            | `/usr/local/bin/herdr`                                                 |
 | `node`                | `NODE_VERSION`             | nvm in `/opt/nvm`, symlinked into `/usr/local/bin`                     |
 | `node` (previous LTS) | `NODE_MAINTENANCE_VERSION` | nvm in `/opt/nvm`, reached with `nvm use`                              |
@@ -37,11 +38,14 @@ Each version lives in one place, the `ARG` named below; the `Dockerfile` is the 
 | Compose plugin        | `DOCKER_COMPOSE_VERSION`   | `/usr/local/lib/docker/cli-plugins/docker-compose`                     |
 | Buildx plugin         | `DOCKER_BUILDX_VERSION`    | `/usr/local/lib/docker/cli-plugins/docker-buildx`                      |
 
-Also from the Ubuntu archive: `bash-completion` (see [Shell completion](#-shell-completion)), `git`, `git-lfs`,
+Also from the Ubuntu archive: `bash-completion` (see [Shell completion](#-shell-completion)), `git` (kept because
+`git-lfs` depends on it; the pinned build above wins on every `PATH`, since agent commits need its config-based hooks,
+[Co-author](git.md#co-author)), `git-lfs`,
 `starship`, `ripgrep`, `fd` (symlinked from `fdfind`), `jq`, `curl`,
 `rsync`, `build-essential`, `python3`, `openssh-server`/`-client`, `nano`, `less`, `procps`, `iproute2`, `socat` (backs
-`devbox-ports`, see [Project containers](#-project-containers)), and the headers Ruby and native gems build against
-(`libssl-dev`, `libyaml-dev`, `libffi-dev`, `libgmp-dev`, `zlib1g-dev`).
+`devbox-ports`, see [Project containers](#-project-containers)), the headers Ruby and native gems build against
+(`libssl-dev`, `libyaml-dev`, `libffi-dev`, `libgmp-dev`, `zlib1g-dev`), and the ones git's build adds
+(`libcurl4-openssl-dev`, `libexpat1-dev`, `libpcre2-dev`).
 
 Deliberately absent: **`op`** (no 1Password account here) and **`gcloud`** (projects reach Google APIs via a per-project
 service-account key; ADC needs only the key file) — see [Secrets](secrets.md).

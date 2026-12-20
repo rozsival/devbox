@@ -149,6 +149,43 @@ work_author="$(di_render_agent_author work)"
 assert_contains "${work_author}" "name = work-bot[bot]" "work uses own agent_name"
 assert_contains "${work_author}" "email = 2002+work-bot[bot]@users.noreply.github.com" "work uses own agent_email"
 
+# The person an agent works for, per tree: the identity's own name and email,
+# whether or not the tree has its own bot.
+assert_contains "$(di_render_agent_author client)" $'[devbox]\n\tcoauthor = Jane Client <jane@client.example>' \
+  "client co-author is its own identity"
+assert_contains "$(di_render_agent_author work)" "coauthor = Jane Work <jane@work.example>" "work co-author"
+assert_contains "${rendered}" "coauthor = Jane Personal <jane@personal.example>" "default co-author in agent.gitconfig"
+assert_contains "${rendered}" '[hook "devbox-coauthor"]' "co-author hook in agent.gitconfig"
+
+# The hook itself, through the real git: needs config-based hooks (git >= 2.54).
+test_start "agent commits carry the tree identity as Co-authored-by"
+git_version="$(git version 2>/dev/null || true)"
+if [[ ${git_version} =~ ([0-9]+)\.([0-9]+) ]] &&
+  ((BASH_REMATCH[1] > 2 || (BASH_REMATCH[1] == 2 && BASH_REMATCH[2] >= 54))); then
+  agent_cfg_dir="${TEST_TMP}/agent-git"
+  mkdir -p "${agent_cfg_dir}"
+  di_render_agent_gitconfig >"${agent_cfg_dir}/agent.gitconfig"
+  for slug in $(di_dir_slugs); do di_render_agent_author "${slug}" >"${agent_cfg_dir}/agent-${slug}.gitconfig"; done
+  agent_git() { GIT_CONFIG_GLOBAL="${agent_cfg_dir}/agent.gitconfig" GIT_CONFIG_NOSYSTEM=1 git "$@"; }
+  repo="${HOME}/projects/work/client/app"
+  agent_git init -q "${repo}"
+  # A repository hook of its own (husky style) must keep running beside ours.
+  mkdir -p "${repo}/.husky"
+  printf '#!/bin/sh\necho repo-hook >>"%s"\n' "${TEST_TMP}/repo-hook.log" >"${repo}/.husky/prepare-commit-msg"
+  chmod +x "${repo}/.husky/prepare-commit-msg"
+  agent_git -C "${repo}" config core.hooksPath .husky
+  agent_git -C "${repo}" commit -q --allow-empty -m 'feat: one'
+  assert_eq $'feat: one\n\nCo-authored-by: Jane Client <jane@client.example>' "$(agent_git -C "${repo}" log -1 --format=%B | sed '/^$/N;/^\n$/D')" \
+    "commit carries the nested tree's identity"
+  assert_eq "personal-bot[bot]" "$(agent_git -C "${repo}" log -1 --format=%an)" "author stays the bot"
+  assert_eq "repo-hook" "$(cat "${TEST_TMP}/repo-hook.log")" "repository hook still ran"
+  agent_git -C "${repo}" commit -q --amend --allow-empty --no-edit
+  assert_eq "1" "$(agent_git -C "${repo}" log -1 --format=%B | grep -c '^Co-authored-by: Jane Client')" "amend adds no second trailer"
+else
+  pass
+  printf '  SKIP [%s]: %s has no config-based hooks\n' "${CURRENT_TEST}" "${git_version:-no git}" >&2
+fi
+
 # CLI entrypoint smoke check under /bin/bash
 test_start "devbox-identities CLI invocation under /bin/bash"
 run /bin/bash "${IDENTITIES_BIN}" for "${HOME}/projects/work/client/app"

@@ -89,6 +89,27 @@ current_repo() {
   owner_repo "$(git remote get-url origin 2>/dev/null || true)"
 }
 
+# The endpoint argument of `gh api`, without a leading slash: the first operand
+# that is no flag and no flag's value.
+api_endpoint() {
+  local arg skip=false
+  for arg in "$@"; do
+    if [[ ${skip} == true ]]; then
+      skip=false
+      continue
+    fi
+    case "${arg}" in
+    -X | --method | -H | --header | -f | --raw-field | -F | --field | --input | -q | --jq | -t | --template | \
+      --hostname | --cache | -p | --preview) skip=true ;;
+    -*) ;;
+    *)
+      printf '%s\n' "${arg#/}"
+      return 0
+      ;;
+    esac
+  done
+}
+
 # Prints owner/repo when the command acts on exactly one repository, which is
 # all an installation token can: the repository subcommands, `project` on the
 # checkout's own owner, and `gh api` on a `repos/{owner}/{repo}/...` endpoint.
@@ -125,21 +146,7 @@ repo_scoped() {
     printf '%s\n' "${repo}"
     ;;
   api)
-    for arg in "${@:2}"; do
-      if [[ ${skip} == true ]]; then
-        skip=false
-        continue
-      fi
-      case "${arg}" in
-      -X | --method | -H | --header | -f | --raw-field | -F | --field | --input | -q | --jq | -t | --template | \
-        --hostname | --cache | -p | --preview) skip=true ;;
-      -*) ;;
-      *)
-        endpoint="${arg#/}"
-        break
-        ;;
-      esac
-    done
+    endpoint="$(api_endpoint "${@:2}")"
     # GraphQL is how review threads are resolved; inside a repository it runs
     # as the bot like the REST calls around it. Outside one there is nothing to
     # scope a token to, so it stays on the PAT.
@@ -170,6 +177,7 @@ repo_scoped() {
 # login by design.
 token_env=GH_TOKEN
 token_host=github.com
+slug=''
 library="${self%/*}/devbox-identities"
 [[ -r ${library} ]] || library="${self%/*}/../devbox-identities"
 [[ -r ${library} ]] || library="${HOME}/.local/libexec/devbox-identities"
@@ -213,6 +221,149 @@ if [[ -z ${GH_TOKEN+set} && (${token_env} == GH_TOKEN || -z ${GH_ENTERPRISE_TOKE
       export GH_HOST="${token_host}"
     fi
   fi
+fi
+
+# -- Co-author attribution ------------------------------------------------------
+# What an agent posts carries the same credit its commits do: agent.gitconfig's
+# prepare-commit-msg hook adds `Co-authored-by: <you>` to every commit, and here
+# the same trailer goes under the text of a PR, an issue, a comment or a review
+# the agent writes - the bot is the author, the person who started the agent
+# the co-author. The person is the identity of the tree the command runs in,
+# as for the token above. Only for text the command line carries: --body and
+# --body-file of the `pr`/`issue` subcommands that take one, and a `body` field
+# of `gh api` on a repository's pulls or issues (review replies, PR comments).
+# A GraphQL mutation, `--input` JSON, `--fill`, `--editor` and `--web` are left
+# as they are. A body that already holds the trailer, or none at all, is not
+# touched.
+coauthor=''
+if agent_session && [[ -n ${slug} ]]; then
+  coauthor_name="$(di_get "${slug}" name 2>/dev/null)" || coauthor_name=''
+  coauthor_email="$(di_get "${slug}" email 2>/dev/null)" || coauthor_email=''
+  [[ -z ${coauthor_name} || -z ${coauthor_email} ]] || coauthor="Co-authored-by: ${coauthor_name} <${coauthor_email}>"
+fi
+
+# The text with the trailer below it, after a blank line.
+attributed() {
+  if [[ -z $1 ]] || grep -qixF -- "${coauthor}" <<<"$1"; then
+    printf '%s' "$1"
+  else
+    printf '%s\n\n%s' "$1" "${coauthor}"
+  fi
+}
+
+# A --body-file's text: the file's, or stdin's for `-`.
+file_text() {
+  if [[ $1 == - ]]; then cat; else cat -- "$1"; fi
+}
+
+rewritten=()
+
+# `pr`/`issue` arguments with every --body and --body-file replaced by one
+# --body holding the attributed text. A file that cannot be read is passed on
+# unchanged, for gh to report.
+attribute_body_flags() {
+  local arg pending='' text
+  while (($#)); do
+    arg="$1"
+    shift
+    case "${arg}" in
+    --)
+      rewritten+=("${arg}" "$@")
+      return 0
+      ;;
+    -b | --body | -F | --body-file)
+      if ((! $#)); then
+        rewritten+=("${arg}")
+        continue
+      fi
+      pending="$1"
+      shift
+      ;;
+    --body=*) pending="${arg#--body=}" ;;
+    --body-file=*) pending="${arg#--body-file=}" ;;
+    -b?*) pending="${arg#-b}" ;;
+    -F?*) pending="${arg#-F}" ;;
+    *)
+      rewritten+=("${arg}")
+      continue
+      ;;
+    esac
+    case "${arg}" in
+    -b | --body | --body=* | -b?*) text="${pending}" ;;
+    *)
+      if ! text="$(file_text "${pending}")"; then
+        case "${arg}" in
+        -F | --body-file) rewritten+=("${arg}" "${pending}") ;;
+        *) rewritten+=("${arg}") ;;
+        esac
+        continue
+      fi
+      ;;
+    esac
+    rewritten+=(--body "$(attributed "${text}")")
+  done
+}
+
+# `gh api` arguments with a `body` field attributed, as a raw (-f) field: a
+# typed `-F body=@file` is read here, `@-` from stdin.
+attribute_api_body() {
+  local arg flag value text
+  while (($#)); do
+    arg="$1"
+    shift
+    case "${arg}" in
+    -f | --raw-field | -F | --field)
+      if ((! $#)); then
+        rewritten+=("${arg}")
+        continue
+      fi
+      flag="${arg}"
+      value="$1"
+      shift
+      ;;
+    --raw-field=* | --field=*)
+      flag="${arg%%=*}"
+      value="${arg#*=}"
+      ;;
+    *)
+      rewritten+=("${arg}")
+      continue
+      ;;
+    esac
+    if [[ ${value} != body=* ]]; then
+      rewritten+=("${flag}" "${value}")
+      continue
+    fi
+    text="${value#body=}"
+    case "${flag}" in
+    -F | --field)
+      if [[ ${text} == @* ]] && ! text="$(file_text "${text#@}")"; then
+        rewritten+=("${flag}" "${value}")
+        continue
+      fi
+      ;;
+    esac
+    rewritten+=(-f "body=$(attributed "${text}")")
+  done
+}
+
+if [[ -n ${coauthor} ]]; then
+  case "${1:-} ${2:-}" in
+  'pr create' | 'pr comment' | 'pr review' | 'pr edit' | 'pr merge' | 'issue create' | 'issue comment' | 'issue edit')
+    attribute_body_flags "${@:3}"
+    set -- "$1" "$2" ${rewritten[@]+"${rewritten[@]}"}
+    ;;
+  'api '*)
+    api_path="$(api_endpoint "${@:2}")"
+    api_path="${api_path%%\?*}"
+    case "${api_path}" in
+    repos/*/*/pulls | repos/*/*/pulls/* | repos/*/*/issues | repos/*/*/issues/*)
+      attribute_api_body "${@:2}"
+      set -- "$1" ${rewritten[@]+"${rewritten[@]}"}
+      ;;
+    esac
+    ;;
+  esac
 fi
 
 exec "${real}" "$@"

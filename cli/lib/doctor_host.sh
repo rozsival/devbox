@@ -221,6 +221,16 @@ doctor_host() {
   *) fail "could not check ~/.config/devbox/git against the registry - run './bin/devbox bootstrap'" ;;
   esac
 
+  # The co-author trailer on agent commits is a config-based hook, which git
+  # reads from 2.54 on; the image builds one (GIT_VERSION), Ubuntu's is older.
+  local container_git
+  container_git="$(compose exec -T "${SERVICE}" git version 2>/dev/null || true)"
+  if git_has_config_hooks "${container_git}"; then
+    log_success "${container_git} credits the co-author on agent commits"
+  else
+    fail "the container's git (${container_git:-not answering}) predates 2.54 and ignores the co-author hook - agent commits go out without Co-authored-by; rebuild the image ('./bin/devbox rebuild')"
+  fi
+
   # Which machine an agent believes it is on: the devbox template imported
   # through ~/.claude/CLAUDE.md, which OMP reads through ~/.omp/agent/DEVBOX.md
   # once its config lists that file in contextFiles.extra, plus the image's

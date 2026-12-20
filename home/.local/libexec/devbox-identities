@@ -487,9 +487,14 @@ di_render_url_rewrites() {
   done
 }
 
+# The agent author for a tree, plus the person an agent there works for:
+# `devbox.coauthor` is what agent.gitconfig's prepare-commit-msg hook puts in
+# the `Co-authored-by:` trailer of every agent commit - the identity's own name
+# and email, never the bot's.
 di_render_agent_author() {
   local slug="$1"
   printf '[user]\n\tname = %s\n\temail = %s\n' "$(di_get "${slug}" agent_name)" "$(di_get "${slug}" agent_email)"
+  printf '[devbox]\n\tcoauthor = %s <%s>\n' "$(di_get "${slug}" name)" "$(di_get "${slug}" email)"
 }
 
 # Every identity that claims a tree, shortest `dir` first. Both properties are

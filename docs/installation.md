@@ -15,6 +15,7 @@
 | Workstation | Ubuntu 26.04, Docker with compose v2, Tailscale ≥ 1.98 up, `rsync`, a known UID/GID         |
 | Laptop      | GNU `rsync` (`brew install rsync`), `jq`, an SSH client; Moshi on the devices you work from |
 |             | bash ≥ 4.2 (`brew install bash`) — macOS's 3.2 can't run `./bin/devbox`                     |
+|             | git ≥ 2.54 (`brew install git`) — macOS's own can't credit the co-author of agent commits   |
 
 > [!TIP]
 > [Pantheon](https://github.com/rozsival/pantheon) prepares such a workstation from a fresh Ubuntu Server: Docker with
@@ -24,7 +25,8 @@
 `./bin/devbox` is bashly-generated and refuses older bash; Homebrew's bash, first on the `PATH`, is the one
 `#!/usr/bin/env bash` finds. The workstation's Ubuntu bash is new enough. The same goes for `rsync`: macOS's
 `/usr/bin/rsync` is openrsync, which `devbox deploy` refuses (it ignores the rules that protect the workstation's
-`.env`, `data/` and `.git`), so Homebrew's GNU rsync must come first on the `PATH` too.
+`.env`, `data/` and `.git`), so Homebrew's GNU rsync must come first on the `PATH` too. And `git`: agent commits credit
+you through a config-based hook ([Co-author](git.md#co-author)), which `/usr/bin/git` is too old to read.
 
 Tailscale before 1.98 relays its LocalAPI `dial` to any address as root, the host's sshd and loopback services
 included, for anything that can reach `/run/tailscale/tailscaled.sock` — a project container can bind-mount it. 1.98
