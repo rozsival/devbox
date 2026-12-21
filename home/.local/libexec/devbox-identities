@@ -14,6 +14,7 @@
 #
 #   devbox-identities list                      # slugs, config order
 #   devbox-identities dir-slugs                 # slugs claiming a tree, shortest dir first
+#   devbox-identities agent-files               # files beside agent.gitconfig
 #   devbox-identities default                   # the slug with no `dir`
 #   devbox-identities get <slug> <field>        # one resolved field
 #   devbox-identities show <slug>               # every resolved field
@@ -21,6 +22,7 @@
 #   devbox-identities check                     # validate, non-zero on error
 #   devbox-identities render ssh-config
 #   devbox-identities render agent-gitconfig [slug]
+#   devbox-identities render agent-file <name>  # one of agent-files
 #   devbox-identities render user-gitconfig <slug>
 #   devbox-identities render org-gitconfig <slug>
 #   devbox-identities org-urls <slug>           # URL patterns its orgs match
@@ -487,14 +489,49 @@ di_render_url_rewrites() {
   done
 }
 
-# The agent author for a tree, plus the person an agent there works for:
-# `devbox.coauthor` is what agent.gitconfig's prepare-commit-msg hook puts in
-# the `Co-authored-by:` trailer of every agent commit - the identity's own name
-# and email, never the bot's.
+# The person an agent works for: `devbox.coauthor`, which agent.gitconfig's
+# commit hook puts in the `Co-authored-by:` trailer of every agent commit - the
+# identity's own name and email, never the bot's.
+di_render_agent_coauthor() {
+  local slug="$1"
+  printf '[devbox]\n\tcoauthor = %s <%s>\n' "$(di_get "${slug}" name)" "$(di_get "${slug}" email)"
+}
+
+# The agent author for a tree, and the person an agent there works for.
 di_render_agent_author() {
   local slug="$1"
   printf '[user]\n\tname = %s\n\temail = %s\n' "$(di_get "${slug}" agent_name)" "$(di_get "${slug}" agent_email)"
-  printf '[devbox]\n\tcoauthor = %s <%s>\n' "$(di_get "${slug}" name)" "$(di_get "${slug}" email)"
+  di_render_agent_coauthor "${slug}"
+}
+
+# Every identity that claims GitHub owners, in config order.
+di_org_slugs() {
+  local slug
+  for slug in $(di_slugs); do
+    [[ -z "$(di_get "${slug}" orgs)" ]] || printf '%s\n' "${slug}"
+  done
+}
+
+# Every file beside agent.gitconfig, one name per line: agent-<slug>.gitconfig
+# per identity claiming a tree (author and co-author), agent-org-<slug>.gitconfig
+# per identity claiming orgs (co-author only). A slug holds no `-`, so the two
+# never collide. Bootstrap and `agent install` write exactly these, and both
+# doctors flag any other agent-*.gitconfig as stale.
+di_agent_gitconfig_names() {
+  local slug
+  for slug in $(di_dir_slugs); do printf 'agent-%s.gitconfig\n' "${slug}"; done
+  for slug in $(di_org_slugs); do printf 'agent-org-%s.gitconfig\n' "${slug}"; done
+}
+
+# The content of one of the files di_agent_gitconfig_names lists.
+di_render_agent_file() {
+  local name="$1" slug
+  slug="${name%.gitconfig}"
+  case "${slug}" in
+  agent-org-*) di_render_agent_coauthor "${slug#agent-org-}" ;;
+  agent-*) di_render_agent_author "${slug#agent-}" ;;
+  *) di_die "not an agent gitconfig: ${name}" ;;
+  esac
 }
 
 # Every identity that claims a tree, shortest `dir` first. Both properties are
@@ -516,11 +553,34 @@ di_dir_slugs() {
   done | sort -n -k1,1 | while read -r _ slug; do printf '%s\n' "${slug}"; done
 }
 
-# `includeIf` per claimed tree; must come after the [user] block above.
+# `includeIf` per claimed tree; must come after the [user] block above. Then
+# the co-author per claimed owner, after the trees, as in ~/.gitconfig: the
+# owner wins over the tree, so a work repository cloned into the personal tree
+# credits your work identity - the one your own commits there carry. The author
+# stays the tree's bot.
 di_render_agent_includes() {
-  local slug
+  local slug url
   for slug in $(di_dir_slugs); do
     printf '[includeIf "gitdir:%s/"]\n\tpath = agent-%s.gitconfig\n' "$(di_get "${slug}" dir)" "${slug}"
+  done
+  for slug in $(di_org_slugs); do
+    # Read, not word-split: a `**` pattern must never meet pathname expansion.
+    while IFS= read -r url; do
+      printf '[includeIf "hasconfig:remote.*.url:%s"]\n\tpath = agent-org-%s.gitconfig\n' "${url}" "${slug}"
+    done < <(di_org_urls "${slug}")
+  done
+}
+
+# The identity whose orgs list a GitHub owner on a host, case ignored as GitHub
+# ignores it; nothing when none does.
+di_for_owner() {
+  local host="$1" owner="$2" slug
+  for slug in $(di_org_slugs); do
+    [[ "$(di_get "${slug}" host)" == "${host}" ]] || continue
+    if grep -qixF -- "${owner}" < <(di_get "${slug}" orgs); then
+      printf '%s\n' "${slug}"
+      return 0
+    fi
   done
 }
 
@@ -614,6 +674,7 @@ if [[ ${BASH_SOURCE[0]} == "${0}" ]]; then
   case "${1:-}" in
   list) di_slugs ;;
   dir-slugs) di_dir_slugs ;;
+  agent-files) di_agent_gitconfig_names ;;
   default) di_default ;;
   get)
     [[ -n ${2:-} && -n ${3:-} ]] || di_die 'usage: devbox-identities get <slug> <field>'
@@ -632,6 +693,10 @@ if [[ ${BASH_SOURCE[0]} == "${0}" ]]; then
     agent-gitconfig)
       if [[ -n ${3:-} ]]; then di_render_agent_author "$3"; else di_render_agent_gitconfig; fi
       ;;
+    agent-file)
+      [[ -n ${3:-} ]] || di_die 'usage: devbox-identities render agent-file <name>'
+      di_render_agent_file "$3"
+      ;;
     user-gitconfig)
       [[ -n ${3:-} ]] || di_die 'usage: devbox-identities render user-gitconfig <slug>'
       di_render_user_gitconfig "$3"
@@ -641,7 +706,7 @@ if [[ ${BASH_SOURCE[0]} == "${0}" ]]; then
       di_render_org_gitconfig "$3"
       ;;
     allowed-signers) di_render_allowed_signers ;;
-    *) di_die 'usage: devbox-identities render ssh-config|agent-gitconfig [slug]|user-gitconfig <slug>|org-gitconfig <slug>|allowed-signers' ;;
+    *) di_die 'usage: devbox-identities render ssh-config|agent-gitconfig [slug]|agent-file <name>|user-gitconfig <slug>|org-gitconfig <slug>|allowed-signers' ;;
     esac
     ;;
   org-urls)
@@ -650,6 +715,6 @@ if [[ ${BASH_SOURCE[0]} == "${0}" ]]; then
     ;;
   alias-remotes) di_alias_remotes ;;
   local-user-overrides) di_local_user_overrides ;;
-  *) di_die 'usage: devbox-identities list|dir-slugs|default|get|show|for|check|file|org-urls|alias-remotes|local-user-overrides|render ...' ;;
+  *) di_die 'usage: devbox-identities list|dir-slugs|agent-files|default|get|show|for|check|file|org-urls|alias-remotes|local-user-overrides|render ...' ;;
   esac
 fi

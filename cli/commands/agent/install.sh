@@ -118,8 +118,9 @@ fi
 # is why they must be chmod'ed back first.
 #
 # Rendered, not copied: the root file comes from agent.gitconfig.tpl with the
-# registry's hosts and trees substituted in, and one
-# agent-<slug>.gitconfig per identity that has its own bot author. Stale files
+# registry's hosts and trees substituted in, plus the files it includes - one
+# agent-<slug>.gitconfig per identity claiming a tree, one
+# agent-org-<slug>.gitconfig per identity claiming orgs. Stale files
 # from a renamed or dropped identity are deleted rather than left for
 # GIT_CONFIG_GLOBAL to keep including.
 GIT_CONFIG_DIR="${CONFIG_DIR}/git"
@@ -133,9 +134,9 @@ if ((identities_ok)); then
   # Every identity that claims a tree, not only those with their own bot
   # author: git applies every matching `includeIf`, so a tree nested inside
   # another would otherwise keep the outer identity's author.
-  for slug in $(di_dir_slugs); do
-    di_render_agent_author "${slug}" >"${rendered}"
-    install -m 444 "${rendered}" "${GIT_CONFIG_DIR}/agent-${slug}.gitconfig"
+  for name in $(di_agent_gitconfig_names); do
+    di_render_agent_file "${name}" >"${rendered}"
+    install -m 444 "${rendered}" "${GIT_CONFIG_DIR}/${name}"
   done
   rm -f "${rendered}"
 fi

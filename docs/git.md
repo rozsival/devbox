@@ -295,8 +295,9 @@ checks, on either side, that the symlinks are still symlinks.
 
 - **Author**: the identity's App bot (`<app-slug>[bot]`), since the App's token is what pushes and the author is visibly
   not you.
-- **Co-author**: `devbox.coauthor` (your own `name <email>` for the tree) and the `devbox-coauthor` hook that puts it
-  in a `Co-authored-by:` trailer on every commit — [Co-author](#co-author).
+- **Co-author**: `devbox.coauthor` (your own `name <email>` for the repository's owner or tree) and the
+  `devbox-coauthor` hook that puts it in a `Co-authored-by:` trailer on every agent-authored commit —
+  [Co-author](#co-author).
 - **Unsigned**: `commit.gpgsign = false`, `tag.gpgsign = false` — keys are yours, out of an agent's reach.
 - **HTTPS rewrite**: one `[url "https://<host>/"]` block per forge host any identity names, covering `git@<host>:`, the
   user-less `<host>:` form an ssh config with `User git` allows, `ssh://git@<host>/`, and (on `github.com`) the `gh:`
@@ -313,6 +314,9 @@ checks, on either side, that the symlinks are still symlinks.
   `agent-<slug>.gitconfig`, resetting `user.name`/`user.email` to that identity's bot author — the same bot whose App
   installation token, if `app` is configured, pushes it. An identity that leaves `agent_name`/`agent_email` unset simply
   inherits the default author and gets no include.
+- **`includeIf hasconfig:remote.*.url:<pattern>`** — after the tree includes, one per remote form of every owner an
+  identity's `orgs` claims (the patterns `~/.gitconfig` uses), pulling in `agent-org-<slug>.gitconfig`: that identity's
+  `devbox.coauthor` alone. The co-author follows the owner as your own author does; the bot author stays the tree's.
 - **Self-contained**: excludes `~/.gitconfig`. Both files carry `insteadOf` rewrites for the same prefixes and git keeps
   the first read on a length tie, so including `~/.gitconfig` would let its SSH rewrite beat the HTTPS one.
 - **Rendered, not hand-edited**: the static shape is `home/.config/devbox/git/agent.gitconfig.tpl`;
@@ -320,7 +324,8 @@ checks, on either side, that the symlinks are still symlinks.
   `@DEFAULT_AUTHOR@`/`@URL_REWRITES@`/`@INCLUDES@` markers. `container/bootstrap.sh` installs the result, plus one
   `agent-<slug>.gitconfig` per identity that claims a `dir` — every one of them, including those inheriting the default
   author, because git applies _every_ matching `includeIf` and a tree nested inside another would otherwise keep the
-  outer identity's author — and deletes any left over from a renamed or dropped identity.
+  outer identity's author — and one `agent-org-<slug>.gitconfig` per identity claiming `orgs`
+  (`devbox-identities agent-files` lists the set), and deletes any left over from a renamed or dropped identity.
 
 ### Co-author
 
@@ -331,27 +336,38 @@ commit, and every PR, issue, comment and review an agent posts with `gh`, ends i
 Co-authored-by: <name> <email>
 ```
 
-`<name>` and `<email>` are the `name` and `email` of the identity that owns the tree — the identity whose commits you
-make there yourself, so GitHub credits the account that owns that email. A tree nested in another credits its own
-identity even when it shares the outer tree's bot. Nothing outside an agent session adds it.
+`<name>` and `<email>` are the `name` and `email` of the identity you make your own commits there with, so GitHub
+credits the account that owns that email: the identity whose `orgs` own the repository, else the one that owns the
+tree — the same order as `~/.gitconfig`. A work repository cloned into the personal tree credits your work identity
+(its author stays the personal tree's bot), and a tree nested in another credits its own identity even when it shares
+the outer tree's bot. Nothing outside an agent session adds it.
 
-- **Commits**: `agent.gitconfig` sets `devbox.coauthor` (and each `agent-<slug>.gitconfig` overrides it for its tree)
-  and defines a config-based `prepare-commit-msg` hook, `devbox-coauthor`, that runs
-  `git interpret-trailers --if-exists addIfDifferent` with it. A config hook runs _beside_ the repository's own hooks
-  (`.git/hooks`, husky's `core.hooksPath`) rather than replacing them, `--no-verify` does not skip it, and an amend
+- **Commits**: `agent.gitconfig` sets `devbox.coauthor` (each `agent-<slug>.gitconfig` overrides it for its tree, each
+  `agent-org-<slug>.gitconfig` for its owners) and defines a config-based hook, `devbox-coauthor`, that runs
+  `git interpret-trailers --if-exists addIfDifferent` with it on `prepare-commit-msg` (a `-m` message, and every one git
+  prefills; `--no-verify` does not skip it) and `commit-msg` (a message written in the editor). A config hook runs
+  _beside_ the repository's own hooks (`.git/hooks`, husky's `core.hooksPath`) rather than replacing them, and an amend
   does not add a second trailer. It needs git ≥ 2.54: older versions ignore the section without a word, so the image
   builds git from source (`GIT_VERSION`), the laptop needs Homebrew's, and both doctors fail on an older one.
+- **Only the agent's own commits**: `git commit` tells its hooks the author, and the trailer goes on only when that is
+  the bot — amending someone else's commit, or `commit -C` with theirs, adds nothing. A cherry-pick, a revert and a
+  `rebase -i` pick replay a commit whoever wrote it, and git tells the hook no author there, so they add nothing
+  either: an agent's own commit already carries the trailer it was made with. A merge commit is the agent's and gets
+  it. An empty message gets nothing, so git still aborts the commit.
 - **PRs and comments**: the `gh` shim appends the trailer, after a blank line, to the text a command line carries —
-  `--body`/`-b` and `--body-file`/`-F` (a file or `-` for stdin, read and passed on as `--body`) of `pr create`,
-  `pr comment`, `pr review`, `pr edit`, `pr merge` (the merge commit's message), `issue create`, `issue comment` and
-  `issue edit`, and a `body` field (`-f`/`-F`, `-F body=@file` included) of `gh api` on a repository's `pulls` or
-  `issues` endpoints, which is how review-thread replies and PR conversation comments go. A body that already holds the
-  trailer, or no body at all (`pr review --approve`), is left alone.
+  `--body`/`-b` and `--body-file`/`-F` of `pr create`/`pr new`, `pr comment`, `pr review`, `pr edit`, `pr merge` (the
+  merge commit's message), `issue create`/`issue new`, `issue comment` and `issue edit`, with or without `-R` before
+  the subcommand, and a `body` field (`-f`/`-F`, `-F body=@file` included) of `gh api` on a repository's `pulls` or
+  `issues` endpoints, which is how review-thread replies and PR conversation comments go. A `--body-file` is copied,
+  attributed, to a hidden file beside it — gh resolves `--attach` references against that directory — and the copy is
+  removed when gh exits (stdin, or a directory it cannot write to, goes in as `--body`). The identity is picked by the
+  target repository's owner, then the tree, as for commits. A body that already holds the trailer, or no body at all
+  (`pr review --approve`), is left alone.
 
 Not covered, by design of where the hook sits: a GraphQL mutation (`gh api graphql`), `gh api --input` JSON, text an
 agent types into `--editor` or `--web`, `pr create --fill` (whose body is the commit messages — which already carry the
-trailer for a single commit), and history rewritten without re-running the hook (`git rebase` keeps each message as it
-was). It is attribution, not enforcement: inside its own repository an agent can set `hook.devbox-coauthor.enabled =
+trailer for a single commit), a revert (see above), and history rewritten without re-running the hook (`git rebase`
+keeps each message as it was). It is attribution, not enforcement: inside its own repository an agent can set `hook.devbox-coauthor.enabled =
 false` or its own `devbox.coauthor`, the same way a local `user.email` beats the agent author (note above).
 
 ### `devbox-git-credential`

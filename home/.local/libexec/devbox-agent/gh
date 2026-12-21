@@ -225,20 +225,69 @@ fi
 
 # -- Co-author attribution ------------------------------------------------------
 # What an agent posts carries the same credit its commits do: agent.gitconfig's
-# prepare-commit-msg hook adds `Co-authored-by: <you>` to every commit, and here
-# the same trailer goes under the text of a PR, an issue, a comment or a review
-# the agent writes - the bot is the author, the person who started the agent
-# the co-author. The person is the identity of the tree the command runs in,
-# as for the token above. Only for text the command line carries: --body and
+# commit hook adds `Co-authored-by: <you>` to every agent commit, and here the
+# same trailer goes under the text of a PR, an issue, a comment or a review the
+# agent writes - the bot is the author, the person who started the agent the
+# co-author. The person is chosen as git chooses the commit's: the identity
+# whose orgs own the target repository, else the identity of the tree the
+# command runs in. Only for text the command line carries: --body and
 # --body-file of the `pr`/`issue` subcommands that take one, and a `body` field
 # of `gh api` on a repository's pulls or issues (review replies, PR comments).
 # A GraphQL mutation, `--input` JSON, `--fill`, `--editor` and `--web` are left
 # as they are. A body that already holds the trailer, or none at all, is not
 # touched.
 coauthor=''
-if agent_session && [[ -n ${slug} ]]; then
-  coauthor_name="$(di_get "${slug}" name 2>/dev/null)" || coauthor_name=''
-  coauthor_email="$(di_get "${slug}" email 2>/dev/null)" || coauthor_email=''
+temp_files=()
+
+# The subcommand of `gh pr`/`gh issue` and where it sits: gh takes the
+# repository flag before it as well (`gh pr -R o/r comment`). Sets sub_index.
+sub_index=0
+find_subcommand() {
+  local i=2 arg
+  while ((i <= $#)); do
+    arg="${!i}"
+    case "${arg}" in
+    -R | --repo) i=$((i + 2)) ;;
+    --repo=* | -R?*) i=$((i + 1)) ;;
+    *)
+      sub_index="${i}"
+      return 0
+      ;;
+    esac
+  done
+}
+
+# Which attribution, if any, a command gets: `body` for the pr/issue writes,
+# `api` for gh api on a repository's pulls or issues.
+attribution=''
+case "${1:-}" in
+pr | issue)
+  find_subcommand "$@"
+  if ((sub_index)); then
+    case "$1 ${!sub_index}" in
+    'pr create' | 'pr new' | 'pr comment' | 'pr review' | 'pr edit' | 'pr merge' | \
+      'issue create' | 'issue new' | 'issue comment' | 'issue edit') attribution=body ;;
+    esac
+  fi
+  ;;
+api)
+  api_path="$(api_endpoint "${@:2}")"
+  api_path="${api_path%%\?*}"
+  case "${api_path}" in
+  repos/*/*/pulls | repos/*/*/pulls/* | repos/*/*/issues | repos/*/*/issues/*) attribution=api ;;
+  esac
+  ;;
+esac
+
+if [[ -n ${attribution} ]] && agent_session && [[ -n ${slug} ]]; then
+  coauthor_slug="${slug}"
+  target="$(repo_scoped "$@")"
+  if [[ -n ${target} ]]; then
+    owner_slug="$(di_for_owner "${GH_HOST:-${token_host}}" "${target%%/*}" 2>/dev/null)" || owner_slug=''
+    [[ -z ${owner_slug} ]] || coauthor_slug="${owner_slug}"
+  fi
+  coauthor_name="$(di_get "${coauthor_slug}" name 2>/dev/null)" || coauthor_name=''
+  coauthor_email="$(di_get "${coauthor_slug}" email 2>/dev/null)" || coauthor_email=''
   [[ -z ${coauthor_name} || -z ${coauthor_email} ]] || coauthor="Co-authored-by: ${coauthor_name} <${coauthor_email}>"
 fi
 
@@ -258,9 +307,25 @@ file_text() {
 
 rewritten=()
 
-# `pr`/`issue` arguments with every --body and --body-file replaced by one
-# --body holding the attributed text. A file that cannot be read is passed on
-# unchanged, for gh to report.
+# The flags for a --body-file whose text needs the trailer: a copy beside the
+# original, since gh resolves the relative paths of `--attach` references
+# against the body file's directory. Removed once gh exits. Where no copy can be
+# written there, the text goes in --body instead.
+attributed_body_file() {
+  local file="$1" text="$2" copy
+  if copy="$(mktemp "$(dirname -- "${file}")/.gh-body.XXXXXX" 2>/dev/null)"; then
+    temp_files+=("${copy}")
+    if printf '%s\n' "$(attributed "${text}")" >"${copy}"; then
+      rewritten+=(--body-file "${copy}")
+      return 0
+    fi
+  fi
+  rewritten+=(--body "$(attributed "${text}")")
+}
+
+# `pr`/`issue` arguments with every --body attributed, and every --body-file
+# either pointed at an attributed copy or, for stdin, turned into --body. A
+# file that cannot be read, or whose text needs nothing, is passed on unchanged.
 attribute_body_flags() {
   local arg pending='' text
   while (($#)); do
@@ -289,18 +354,23 @@ attribute_body_flags() {
       ;;
     esac
     case "${arg}" in
-    -b | --body | --body=* | -b?*) text="${pending}" ;;
-    *)
-      if ! text="$(file_text "${pending}")"; then
-        case "${arg}" in
-        -F | --body-file) rewritten+=("${arg}" "${pending}") ;;
-        *) rewritten+=("${arg}") ;;
-        esac
-        continue
-      fi
+    -b | --body | --body=* | -b?*)
+      rewritten+=(--body "$(attributed "${pending}")")
+      continue
       ;;
     esac
-    rewritten+=(--body "$(attributed "${text}")")
+    if ! text="$(file_text "${pending}")"; then
+      case "${arg}" in
+      -F | --body-file) rewritten+=("${arg}" "${pending}") ;;
+      *) rewritten+=("${arg}") ;;
+      esac
+    elif [[ ${pending} == - ]]; then
+      rewritten+=(--body "$(attributed "${text}")")
+    elif [[ "$(attributed "${text}")" == "${text}" ]]; then
+      rewritten+=(--body-file "${pending}")
+    else
+      attributed_body_file "${pending}" "${text}"
+    fi
   done
 }
 
@@ -348,22 +418,28 @@ attribute_api_body() {
 }
 
 if [[ -n ${coauthor} ]]; then
-  case "${1:-} ${2:-}" in
-  'pr create' | 'pr comment' | 'pr review' | 'pr edit' | 'pr merge' | 'issue create' | 'issue comment' | 'issue edit')
-    attribute_body_flags "${@:3}"
-    set -- "$1" "$2" ${rewritten[@]+"${rewritten[@]}"}
+  case "${attribution}" in
+  body)
+    attribute_body_flags "${@:sub_index+1}"
+    set -- "${@:1:sub_index}" ${rewritten[@]+"${rewritten[@]}"}
     ;;
-  'api '*)
-    api_path="$(api_endpoint "${@:2}")"
-    api_path="${api_path%%\?*}"
-    case "${api_path}" in
-    repos/*/*/pulls | repos/*/*/pulls/* | repos/*/*/issues | repos/*/*/issues/*)
-      attribute_api_body "${@:2}"
-      set -- "$1" ${rewritten[@]+"${rewritten[@]}"}
-      ;;
-    esac
+  api)
+    attribute_api_body "${@:2}"
+    set -- "$1" ${rewritten[@]+"${rewritten[@]}"}
     ;;
   esac
+fi
+
+# A body copy has to outlive gh, so gh runs as a child here rather than
+# replacing this process.
+if ((${#temp_files[@]})); then
+  trap 'rm -f -- "${temp_files[@]}"' EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  trap 'exit 129' HUP
+  status=0
+  "${real}" "$@" || status=$?
+  exit "${status}"
 fi
 
 exec "${real}" "$@"

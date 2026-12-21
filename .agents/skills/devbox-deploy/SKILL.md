@@ -87,7 +87,8 @@ entrypoint and bootstrap. That's why `start` answers both; unchanged, it's idemp
 One caveat for `home/`: bootstrap rewrites several files unconditionally - `~/.bashrc.d/devbox.sh`,
 `~/.bash_profile`, `~/.ssh/config`,
 `~/.local/libexec/devbox-agent/{agent-launch,omp-launcher,claude-launcher,omp,claude,gh,devbox-git-credential,devbox-git-no-ssh,devbox-identities}`,
-`~/.config/devbox/git/agent.gitconfig` and one `agent-<slug>.gitconfig` per identity claiming a `dir`
+`~/.config/devbox/git/agent.gitconfig`, one `agent-<slug>.gitconfig` per identity claiming a `dir` and one
+`agent-org-<slug>.gitconfig` per identity claiming `orgs`
 (reinstalled through their read-only directory: bootstrap lifts the mode, re-renders from
 `identities.conf`, locks it again) - all generated, not hand-edited, so template edits land next run.
 `~/.gitconfig`, `~/.config/devbox/secrets.env`, `~/.config/devbox/identities.conf`, OMP config are

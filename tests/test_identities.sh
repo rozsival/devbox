@@ -157,6 +157,24 @@ assert_contains "$(di_render_agent_author work)" "coauthor = Jane Work <jane@wor
 assert_contains "${rendered}" "coauthor = Jane Personal <jane@personal.example>" "default co-author in agent.gitconfig"
 assert_contains "${rendered}" '[hook "devbox-coauthor"]' "co-author hook in agent.gitconfig"
 
+# The co-author per claimed owner, after every tree include, as ~/.gitconfig
+# orders them: the owner wins over the tree.
+agent_files="$(di_agent_gitconfig_names)"
+assert_eq "$(di_dir_slugs | sed 's/.*/agent-&.gitconfig/')" "$(grep -v '^agent-org-' <<<"${agent_files}")" \
+  "agent files: one per tree, in include order"
+assert_eq $'agent-org-work.gitconfig\nagent-org-ghes.gitconfig' "$(tail -n 2 <<<"${agent_files}")" \
+  "agent files: then one per identity claiming orgs"
+assert_eq $'[devbox]\n\tcoauthor = Jane Work <jane@work.example>' "$(di_render_agent_file agent-org-work.gitconfig)" \
+  "an org file holds the co-author alone, never an author"
+assert_eq "$(di_render_agent_author client)" "$(di_render_agent_file agent-client.gitconfig)" "a tree file is the tree's author"
+assert_contains "${rendered}" $'[includeIf "hasconfig:remote.*.url:git@github.com:AcmeOrg/**"]\n\tpath = agent-org-work.gitconfig' \
+  "org include per remote form"
+assert_contains "${rendered}" '[includeIf "hasconfig:remote.*.url:https://github.corp.example/corp-team/**"]' \
+  "org include on the identity's own host"
+last_gitdir="$(printf '%s\n' "${rendered}" | grep -n 'includeIf "gitdir:' | tail -n 1 | cut -d: -f1)"
+first_org="$(printf '%s\n' "${rendered}" | grep -n 'includeIf "hasconfig:' | head -n 1 | cut -d: -f1)"
+assert_eq "1" "$((last_gitdir < first_org ? 1 : 0))" "org includes come after every tree include"
+
 # The hook itself, through the real git: needs config-based hooks (git >= 2.54).
 test_start "agent commits carry the tree identity as Co-authored-by"
 git_version="$(git version 2>/dev/null || true)"
@@ -165,7 +183,7 @@ if [[ ${git_version} =~ ([0-9]+)\.([0-9]+) ]] &&
   agent_cfg_dir="${TEST_TMP}/agent-git"
   mkdir -p "${agent_cfg_dir}"
   di_render_agent_gitconfig >"${agent_cfg_dir}/agent.gitconfig"
-  for slug in $(di_dir_slugs); do di_render_agent_author "${slug}" >"${agent_cfg_dir}/agent-${slug}.gitconfig"; done
+  for name in $(di_agent_gitconfig_names); do di_render_agent_file "${name}" >"${agent_cfg_dir}/${name}"; done
   agent_git() { GIT_CONFIG_GLOBAL="${agent_cfg_dir}/agent.gitconfig" GIT_CONFIG_NOSYSTEM=1 git "$@"; }
   repo="${HOME}/projects/work/client/app"
   agent_git init -q "${repo}"
@@ -181,6 +199,52 @@ if [[ ${git_version} =~ ([0-9]+)\.([0-9]+) ]] &&
   assert_eq "repo-hook" "$(cat "${TEST_TMP}/repo-hook.log")" "repository hook still ran"
   agent_git -C "${repo}" commit -q --amend --allow-empty --no-edit
   assert_eq "1" "$(agent_git -C "${repo}" log -1 --format=%B | grep -c '^Co-authored-by: Jane Client')" "amend adds no second trailer"
+
+  # A message written in an editor: prepare-commit-msg sees it empty, commit-msg
+  # adds the trailer.
+  # shellcheck disable=SC2016 # expanded by the shell git runs the editor in
+  GIT_EDITOR='f() { printf "feat: edited\n" >"$1"; }; f' agent_git -C "${repo}" commit -q --allow-empty
+  assert_eq $'feat: edited\n\nCo-authored-by: Jane Client <jane@client.example>' \
+    "$(agent_git -C "${repo}" log -1 --format=%B | sed '/^$/N;/^\n$/D')" "editor message attributed"
+
+  # An empty message still aborts the commit.
+  head_before="$(agent_git -C "${repo}" rev-parse HEAD)"
+  run agent_git -C "${repo}" commit -q --allow-empty -m ''
+  assert_exit_nonzero "${RUN_RC}" "empty message aborts"
+  assert_eq "${head_before}" "$(agent_git -C "${repo}" rev-parse HEAD)" "no commit made"
+
+  # Someone else's commit replayed or amended keeps its message: no trailer.
+  agent_git -C "${repo}" checkout -q -b theirs
+  printf 'theirs\n' >"${repo}/theirs.txt"
+  agent_git -C "${repo}" add theirs.txt
+  agent_git -C "${repo}" -c user.name=Other -c user.email=other@example.com commit -q -m 'fix: theirs'
+  agent_git -C "${repo}" commit -q --amend -m 'fix: theirs, reworded'
+  assert_eq "fix: theirs, reworded" "$(agent_git -C "${repo}" log -1 --format=%B | sed '/^$/d')" \
+    "amending another author's commit adds nothing"
+  agent_git -C "${repo}" checkout -q main
+  agent_git -C "${repo}" cherry-pick theirs >/dev/null
+  assert_eq "Other|fix: theirs, reworded" "$(agent_git -C "${repo}" log -1 --format='%an|%B' | sed '/^$/d')" \
+    "cherry-picking another author's commit adds nothing"
+  agent_git -C "${repo}" revert --no-edit HEAD >/dev/null
+  assert_not_contains "$(agent_git -C "${repo}" log -1 --format=%B)" "Co-authored-by" "a revert replays, so adds nothing"
+
+  # A merge commit is the agent's own.
+  agent_git -C "${repo}" checkout -q -b side
+  agent_git -C "${repo}" commit -q --allow-empty -m 'feat: side'
+  agent_git -C "${repo}" checkout -q main
+  agent_git -C "${repo}" merge -q --no-ff --no-edit side
+  assert_contains "$(agent_git -C "${repo}" log -1 --format=%B)" "Co-authored-by: Jane Client <jane@client.example>" \
+    "merge commit attributed"
+
+  # A repository an identity's orgs own, cloned into another tree: the owner's
+  # identity is the co-author, the tree's bot the author.
+  org_repo="${HOME}/projects/acme-app"
+  agent_git init -q "${org_repo}"
+  agent_git -C "${org_repo}" remote add origin git@github.com:AcmeOrg/app.git
+  agent_git -C "${org_repo}" commit -q --allow-empty -m 'feat: org'
+  assert_eq "personal-bot[bot]|Co-authored-by: Jane Work <jane@work.example>" \
+    "$(agent_git -C "${org_repo}" log -1 --format='%an|%(trailers:key=Co-authored-by)' | sed '/^$/d')" \
+    "org-owned clone in the personal tree credits the org's identity"
 else
   pass
   printf '  SKIP [%s]: %s has no config-based hooks\n' "${CURRENT_TEST}" "${git_version:-no git}" >&2

@@ -34,13 +34,28 @@
 # `Co-authored-by: <devbox.coauthor>` trailer, added unless the message already
 # carries it (so an amend does not add a second). A config-based hook (git >=
 # 2.54; older versions ignore the section) runs beside the repository's own
-# hooks - .git/hooks, husky's core.hooksPath - instead of replacing them, and
-# `--no-verify` skips pre-commit and commit-msg, not this one. `f` exists
-# because git appends the hook's arguments to the command: $1 is the message
-# file. The gh shim adds the same trailer to PRs and comments an agent posts.
+# hooks - .git/hooks, husky's core.hooksPath - instead of replacing them. `f`
+# exists because git appends the hook's arguments to the command: $1 is the
+# message file, $2 (prepare-commit-msg only) where the message came from.
+#
+# Only on a commit the agent authors. `git commit` hands its hooks the author in
+# GIT_AUTHOR_EMAIL, which must be the bot's - an amend of, or `-C`, someone
+# else's commit keeps their authorship and gets no trailer. A cherry-pick, a
+# revert and a `rebase -i` pick export no author at all: they replay a commit,
+# whoever wrote it, so they get none either (an agent's own commit already
+# carries the trailer it was made with). A merge exports none but is the
+# committer's own, so it does.
+#
+# Never on an empty message, which git must still be able to abort on. Both
+# events: prepare-commit-msg covers `-m` and every message git prefills, and
+# runs under `--no-verify`; commit-msg covers a message first written in an
+# editor, which prepare-commit-msg sees empty.
+#
+# The gh shim adds the same trailer to PRs and comments an agent posts.
 [hook "devbox-coauthor"]
 	event = prepare-commit-msg
-	command = "f() { c=\"$(git config --get devbox.coauthor)\" && [ -n \"$c\" ] || return 0; git interpret-trailers --in-place --if-exists addIfDifferent --trailer \"Co-authored-by: $c\" \"$1\"; }; f"
+	event = commit-msg
+	command = "f() { c=\"$(git config --get devbox.coauthor)\" && [ -n \"$c\" ] || return 0; if [ -n \"${GIT_AUTHOR_EMAIL+set}\" ]; then [ \"$GIT_AUTHOR_EMAIL\" = \"$(git config --get user.email)\" ] || return 0; elif [ \"${2-}\" != merge ]; then return 0; fi; [ -n \"$(git stripspace --strip-comments <\"$1\")\" ] || return 0; git interpret-trailers --in-place --if-exists addIfDifferent --trailer \"Co-authored-by: $c\" \"$1\"; }; f"
 
 # Unsigned: the signing keys are yours, and never within an agent's reach.
 [commit]

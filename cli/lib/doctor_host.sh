@@ -170,8 +170,9 @@ doctor_host() {
   # the laptop one such call put the user's own name and email on five commits.
   # The directory mode is what stops it, since git locks beside the file. The
   # expected file set is registry-driven, not hard-coded: the root
-  # agent.gitconfig plus one agent-<slug>.gitconfig per identity that has its
-  # own agent_name or agent_email - so a renamed, added or dropped account is
+  # agent.gitconfig plus one agent-<slug>.gitconfig per identity claiming a
+  # tree and one agent-org-<slug>.gitconfig per identity claiming orgs
+  # (devbox-identities agent-files) - so a renamed, added or dropped account is
   # caught here too, in both directions (missing and unexpected files).
   local gitconfig_state
   # shellcheck disable=SC2016 # the script body must expand inside the container
@@ -184,19 +185,16 @@ doctor_host() {
     bad=""
     [[ -f "$dir/agent.gitconfig" && "$(di_render_agent_gitconfig)" == "$(cat "$dir/agent.gitconfig")" ]] ||
       bad="agent.gitconfig"
-    expected_slugs=""
-    for slug in $(di_dir_slugs); do
-      expected_slugs="$expected_slugs $slug"
-      name="agent-${slug}.gitconfig"
-      [[ -f "$dir/$name" && "$(di_render_agent_author "$slug")" == "$(cat "$dir/$name")" ]] ||
+    expected=""
+    for name in $(di_agent_gitconfig_names); do
+      expected="$expected $name"
+      [[ -f "$dir/$name" && "$(di_render_agent_file "$name")" == "$(cat "$dir/$name")" ]] ||
         bad="$bad $name"
     done
     for f in "$dir"/agent-*.gitconfig; do
       [[ -e "$f" ]] || continue
-      slug="$(basename "$f" .gitconfig)"
-      slug="${slug#agent-}"
-      case " $expected_slugs " in
-      *" $slug "*) ;;
+      case " $expected " in
+      *" $(basename "$f") "*) ;;
       *) bad="$bad unexpected:$(basename "$f")" ;;
       esac
     done
