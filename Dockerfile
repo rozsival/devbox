@@ -19,21 +19,21 @@ ARG NVM_VERSION=0.42.0
 # kept installed for `nvm use` until its end of life (renovate.json holds it on
 # its major).
 # renovate: datasource=node-version depName=node versioning=node
-ARG NODE_VERSION=26.15.0
+ARG NODE_VERSION=26.15.1
 # renovate: datasource=node-version depName=node versioning=node
 ARG NODE_MAINTENANCE_VERSION=24.24.0
 # renovate: datasource=npm depName=pnpm
-ARG PNPM_VERSION=12.29.0
+ARG PNPM_VERSION=12.30.1
 # renovate: datasource=npm depName=corepack
 ARG COREPACK_VERSION=0.37.0
 # renovate: datasource=github-tags depName=rustup packageName=rust-lang/rustup
-ARG RUSTUP_VERSION=1.29.3
+ARG RUSTUP_VERSION=1.29.4
 # renovate: datasource=github-releases depName=rust packageName=rust-lang/rust
 ARG RUST_VERSION=1.100.1
 # renovate: datasource=ruby-version depName=ruby versioning=ruby
 ARG RUBY_VERSION=4.0.10
 # renovate: datasource=github-releases depName=gh packageName=cli/cli
-ARG GH_VERSION=2.107.0
+ARG GH_VERSION=2.108.0
 # renovate: datasource=github-releases depName=lazygit packageName=jesseduffield/lazygit
 ARG LAZYGIT_VERSION=0.68.0
 # renovate: datasource=github-releases depName=worktrunk packageName=max-sixty/worktrunk
