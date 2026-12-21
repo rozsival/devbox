@@ -164,8 +164,9 @@ guardrail and the agent context on both machines; list them in that order in doc
   terminal because project hooks ask for approval; the split targets the new workspace's first pane with
   `--target-pane` alone, herdr refusing it beside `--workspace`), `worktree.removed` runs `wt remove --no-hooks <branch>`
   (deletes a merged branch, keeps an unmerged one; never the default branch or one still checked out); plugin commands
-  run in the herdr server's environment, unfenced on the laptop; `herdr plugin link` takes the path before its
-  `--enabled`/`--disabled` option);
+  run in the herdr server's environment, unfenced on the laptop, except for the `PATH`: the login shell's
+  (`$SHELL -lc`) goes ahead of the server's, so project hooks find mise's or nvm's tools;
+  `herdr plugin link` takes the path before its `--enabled`/`--disabled` option);
   11 the box-wide `secrets.env`; 12 `gh` (the `~/.local/libexec/devbox-agent` shim plus the per-identity
   token checklist, each identity checked with its own `devbox-gh-token --identity <slug>` and `GH_HOST` set to
   that identity's host, for every identity; beside `devbox-gh-token`, `mcp-token`, the MCP server header helper);
@@ -531,8 +532,8 @@ guardrail and the agent context on both machines; list them in that order in doc
 - `tests/` - zero-dependency pure-Bash automated test suite wired into `make test` and `make check` (excluded from
   `cli/commands/deploy.sh`'s allowlist so it never ships to the workstation): `tests/run.sh` runs each `tests/test_*.sh`
   suite hermetically with throwaway `HOME` and mocked external binaries (`tests/lib.sh`), executing laptop-side scripts
-  (`test_identities.sh`, `test_git_credential.sh`, `test_gh_shim.sh`, `test_mcp_token.sh`) under `/bin/bash` to verify
-  macOS bash 3.2 compatibility at runtime and `test_broker.sh` (`# test-shell: bash4`) under `bash` >= 4.2. All test
+  (`test_identities.sh`, `test_git_credential.sh`, `test_gh_shim.sh`, `test_mcp_token.sh`,
+  `test_herdr_worktrunk.sh`) under `/bin/bash` to verify macOS bash 3.2 compatibility at runtime and `test_broker.sh` (`# test-shell: bash4`) under `bash` >= 4.2. All test
   scripts are formatted with `shfmt -i 2` and linted by `shellcheck` via `Makefile`'s `SH_SRC`/`SH_LINT`
 - `.agents/skills/` - five skills mirroring the docs for agents: `devbox-basics` (architecture, boundaries,
   entry routes), `devbox-setup` (five ordered setup phases plus connection failures), `devbox-laptop`

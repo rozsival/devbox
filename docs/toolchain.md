@@ -648,7 +648,9 @@ from the one last linked (`.linked-herdr-plugin.toml` beside it), keeping its en
 registered from anywhere else — a development `herdr plugin link` of the repo — is left alone. Plugin commands run in
 the herdr server's environment, not a pane's: on the laptop that is the shell that started herdr, unfenced, so an agent
 that runs `herdr plugin action invoke` gets your own git identity for the hooks and merge it triggers (the same reach
-`herdr pane run` into one of your panes already gives it, [Security](security.md#%EF%B8%8F-accepted-limits)). Third-party worktrunk plugins
+`herdr pane run` into one of your panes already gives it, [Security](security.md#%EF%B8%8F-accepted-limits)). Only the `PATH` comes
+from elsewhere: popups and event hooks put your login shell's (`$SHELL -lc`) ahead of the server's, so project hooks find
+what your shell rc adds, such as mise's `pnpm`, however bare the environment herdr was started from. Third-party worktrunk plugins
 (herdr-worktrunk, herdr-worktree, trunkr) were evaluated and not adopted: none pulls the default branch before
 creating or fetches over the Devbox's HTTPS transport, and they need fzf, Go or an unlocked `cargo build`.
 
