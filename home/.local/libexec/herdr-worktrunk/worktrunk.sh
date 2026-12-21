@@ -15,7 +15,8 @@
 #   worktrunk.sh event <name>   herdr's own worktree create or remove happened: follow up
 #
 # Plugin commands run in the herdr server's environment, not a pane's: whatever the
-# shell that started the server had, with none of an agent session's fence.
+# shell that started the server had, with none of an agent session's fence. Only the
+# PATH is taken from your login shell instead (use_shell_path).
 #
 # bash 3.2 compatible: on the laptop this runs under whatever `bash` the herdr server
 # finds first on its PATH.
@@ -125,7 +126,7 @@ event() {
     branch="$(jq -r '.data.worktree.branch // empty' <<<"${json}")"
     repo="$(jq -r '.data.workspace.worktree.repo_root // empty' <<<"${json}")"
     [[ -n ${branch} && -d ${repo} ]] || exit 0
-    with_local_bin
+    use_shell_path
     git -C "${repo}" show-ref --verify --quiet "refs/heads/${branch}" || exit 0
     default="$(wt -C "${repo}" config state default-branch get)" || exit 0
     [[ ${branch} != "${default}" ]] || exit 0
@@ -139,12 +140,27 @@ event() {
   esac
 }
 
-# wt-herdr lives in ~/.local/bin on both machines, whatever the herdr server's PATH.
-with_local_bin() {
+# The PATH a pane would have: the login shell's, ahead of the herdr server's own, which
+# can be as bare as a service's. Project hooks run on it, and tools a version manager
+# puts on the PATH from the shell rc (mise, nvm) are missing without it. A shell that
+# answers nothing leaves the server's PATH. Only the PATH is taken: the rest of the
+# environment stays the server's. The marker sets the answer apart from what an rc
+# prints; printenv because not every shell keeps PATH colon-separated.
+#
+# ~/.local/bin is added when still absent: wt-herdr lives there on both machines.
+use_shell_path() {
+  local marker=devbox-worktrunk-path= out
+  out="$("${SHELL:-/bin/sh}" -lc "printf '\n%s' '${marker}'; printenv PATH" </dev/null 2>/dev/null)" || true
+  if [[ ${out} == *"${marker}"* ]]; then
+    out=${out##*"${marker}"}
+    out=${out%%$'\n'*}
+    [[ -z ${out} ]] || PATH="${out}:${PATH}"
+  fi
   case ":${PATH}:" in
   *":${HOME}/.local/bin:"*) ;;
   *) PATH="${HOME}/.local/bin:${PATH}" ;;
   esac
+  export PATH
 }
 
 # Keeps the popup up on a failure, so its output can be read; it closes when this
@@ -280,7 +296,7 @@ pane_adopt() {
 # A popup, or the adopt split: wt-herdr told to wait for this process - the popup -
 # before moving the focus.
 pane() {
-  with_local_bin
+  use_shell_path
   export WT_HERDR_DEFER_PID=$$
   git rev-parse --is-inside-work-tree >/dev/null 2>&1 || fail "Not inside a git repository: ${PWD}"
   case $1 in
