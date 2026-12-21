@@ -2842,8 +2842,9 @@ doctor_host() {
   # the laptop one such call put the user's own name and email on five commits.
   # The directory mode is what stops it, since git locks beside the file. The
   # expected file set is registry-driven, not hard-coded: the root
-  # agent.gitconfig plus one agent-<slug>.gitconfig per identity that has its
-  # own agent_name or agent_email - so a renamed, added or dropped account is
+  # agent.gitconfig plus one agent-<slug>.gitconfig per identity claiming a
+  # tree and one agent-org-<slug>.gitconfig per identity claiming orgs
+  # (devbox-identities agent-files) - so a renamed, added or dropped account is
   # caught here too, in both directions (missing and unexpected files).
   local gitconfig_state
   # shellcheck disable=SC2016 # the script body must expand inside the container
@@ -2856,19 +2857,16 @@ doctor_host() {
     bad=""
     [[ -f "$dir/agent.gitconfig" && "$(di_render_agent_gitconfig)" == "$(cat "$dir/agent.gitconfig")" ]] ||
       bad="agent.gitconfig"
-    expected_slugs=""
-    for slug in $(di_dir_slugs); do
-      expected_slugs="$expected_slugs $slug"
-      name="agent-${slug}.gitconfig"
-      [[ -f "$dir/$name" && "$(di_render_agent_author "$slug")" == "$(cat "$dir/$name")" ]] ||
+    expected=""
+    for name in $(di_agent_gitconfig_names); do
+      expected="$expected $name"
+      [[ -f "$dir/$name" && "$(di_render_agent_file "$name")" == "$(cat "$dir/$name")" ]] ||
         bad="$bad $name"
     done
     for f in "$dir"/agent-*.gitconfig; do
       [[ -e "$f" ]] || continue
-      slug="$(basename "$f" .gitconfig)"
-      slug="${slug#agent-}"
-      case " $expected_slugs " in
-      *" $slug "*) ;;
+      case " $expected " in
+      *" $(basename "$f") "*) ;;
       *) bad="$bad unexpected:$(basename "$f")" ;;
       esac
     done
@@ -3490,11 +3488,12 @@ doctor_laptop() {
     # Every identity that claims a tree: that is what bootstrap and agent install
     # render, because git applies every matching include and a nested tree would
     # otherwise inherit the outer identity's author.
-    for slug in $(di_dir_slugs); do
-      expected_agent_configs+=("agent-${slug}.gitconfig")
+    # Plus one co-author file per identity claiming orgs.
+    for name in $(di_agent_gitconfig_names); do
+      expected_agent_configs+=("${name}")
       rendered_slug="$(mktemp)"
-      di_render_agent_author "${slug}" >"${rendered_slug}"
-      cmp -s "${rendered_slug}" "${git_config_dir}/agent-${slug}.gitconfig" || stale+=("${git_config_dir}/agent-${slug}.gitconfig")
+      di_render_agent_file "${name}" >"${rendered_slug}"
+      cmp -s "${rendered_slug}" "${git_config_dir}/${name}" || stale+=("${git_config_dir}/${name}")
       rm -f "${rendered_slug}"
     done
     # A dropped or renamed identity must not keep claiming a tree through a file
@@ -4632,8 +4631,9 @@ devbox_agent_install_command() {
   # is why they must be chmod'ed back first.
   #
   # Rendered, not copied: the root file comes from agent.gitconfig.tpl with the
-  # registry's hosts and trees substituted in, and one
-  # agent-<slug>.gitconfig per identity that has its own bot author. Stale files
+  # registry's hosts and trees substituted in, plus the files it includes - one
+  # agent-<slug>.gitconfig per identity claiming a tree, one
+  # agent-org-<slug>.gitconfig per identity claiming orgs. Stale files
   # from a renamed or dropped identity are deleted rather than left for
   # GIT_CONFIG_GLOBAL to keep including.
   GIT_CONFIG_DIR="${CONFIG_DIR}/git"
@@ -4647,9 +4647,9 @@ devbox_agent_install_command() {
     # Every identity that claims a tree, not only those with their own bot
     # author: git applies every matching `includeIf`, so a tree nested inside
     # another would otherwise keep the outer identity's author.
-    for slug in $(di_dir_slugs); do
-      di_render_agent_author "${slug}" >"${rendered}"
-      install -m 444 "${rendered}" "${GIT_CONFIG_DIR}/agent-${slug}.gitconfig"
+    for name in $(di_agent_gitconfig_names); do
+      di_render_agent_file "${name}" >"${rendered}"
+      install -m 444 "${rendered}" "${GIT_CONFIG_DIR}/${name}"
     done
     rm -f "${rendered}"
   fi

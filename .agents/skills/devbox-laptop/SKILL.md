@@ -128,7 +128,8 @@ native install owns `~/.local/bin/claude` and re-points it on every update - so 
 
 The agent gitconfigs are _rendered_ from the registry, not copied: `~/.config/devbox/git/agent.gitconfig`
 plus one `agent-<slug>.gitconfig` per identity claiming a `dir` (all of them - an inherited author is
-written out explicitly, or a tree nested inside another identity's would keep the outer bot), directory
+written out explicitly, or a tree nested inside another identity's would keep the outer bot) and one
+`agent-org-<slug>.gitconfig` per identity claiming `orgs` (the co-author for the repositories they own), directory
 locked to mode 500 afterwards. Every Claude Code or OMP session through a shell after gets HTTPS
 remotes, per-operation tokens, a bot author, no signing, a `gh` with no stored login - shell/IDE on same
 clones keep SSH remote, 1Password agent, signed commits. Re-run after `git pull` touches `home/` or after

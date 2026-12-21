@@ -547,9 +547,10 @@ done
 # registry's hosts and trees substituted in, and one
 # agent-<slug>.gitconfig per identity that claims a tree - every one of them,
 # including those inheriting the default author, because git applies every
-# matching include and a nested tree would otherwise keep the outer author.
-# Stale files from a renamed or dropped identity are deleted rather than left
-# for GIT_CONFIG_GLOBAL to keep including.
+# matching include and a nested tree would otherwise keep the outer author -
+# plus one agent-org-<slug>.gitconfig per identity claiming orgs, the co-author
+# for the repositories they own. Stale files from a renamed or dropped identity
+# are deleted rather than left for GIT_CONFIG_GLOBAL to keep including.
 install -d -m 700 "${git_config_dir}"
 chmod 700 "${git_config_dir}"
 if ${identities_ok}; then
@@ -561,9 +562,9 @@ if ${identities_ok}; then
     [[ -s ${rendered} ]]; then
     rm -f "${git_config_dir}"/agent.gitconfig "${git_config_dir}"/agent-*.gitconfig
     install -m 444 "${rendered}" "${git_config_dir}/agent.gitconfig"
-    for slug in $(di_dir_slugs); do
-      di_render_agent_author "${slug}" >"${rendered}"
-      install -m 444 "${rendered}" "${git_config_dir}/agent-${slug}.gitconfig"
+    for name in $(di_agent_gitconfig_names); do
+      di_render_agent_file "${name}" >"${rendered}"
+      install -m 444 "${rendered}" "${git_config_dir}/${name}"
     done
   else
     log_warn 'Rendering agent.gitconfig failed; the previous one is left in place.'

@@ -242,8 +242,10 @@ guardrail and the agent context on both machines; list them in that order in doc
   `api repos/<o>/<r>/...`, `api graphql` inside a checkout, `project` whose `--owner` is the checkout's owner
   - takes that repository's App installation token from `devbox-git-credential token` instead, so agent PRs
     carry the bot author their commits do (and, in a session, `--body`/`--body-file` of `pr`/`issue` writes and a
-    `body` field of `gh api` on `repos/<o>/<r>/{pulls,issues}...` get the tree identity's `Co-authored-by:` trailer
-    appended, as agent commits do); account-wide commands and every non-agent `gh` keep the PAT, and a
+    `body` field of `gh api` on `repos/<o>/<r>/{pulls,issues}...` get the `Co-authored-by:` trailer of the identity whose
+    `orgs` own the target repository, else the tree's - a `--body-file` through an attributed copy beside it, removed
+    after gh exits, since `--attach` paths resolve against its directory - appended, as agent commits do; `pr new`,
+    `issue new` and a `-R` before the subcommand included); account-wide commands and every non-agent `gh` keep the PAT, and a
     failed App lookup or mint is an error, never a PAT fallback (`token` exits 1 and the shim stops; a failing
     `get` also answers git `quit=1`, so git asks no askpass program next). Where the App answer comes from depends on
     `/etc/devbox-env`: on the Devbox the helper never reads a key - it sends one JSON line (`{"v":1,"op":"token"|
@@ -265,9 +267,12 @@ guardrail and the agent context on both machines; list them in that order in doc
     different value stays (`docs/git.md`). `home/.config/devbox/git/agent.gitconfig.tpl` is the
     template `devbox-identities render agent-gitconfig` fills in with the registry's hosts and URL
     rewrites - edit it here, never the rendered `~/.config/devbox/git/agent.gitconfig` or the one
-    `agent-<slug>.gitconfig` per identity claiming a `dir` that it produces. Sets the bot author, the
-    `devbox.coauthor` (the identity's own `name <email>`) that its config-based `prepare-commit-msg` hook
-    `devbox-coauthor` puts in a `Co-authored-by:` trailer on every agent commit (git >= 2.54, which both doctors check),
+    `agent-<slug>.gitconfig` per identity claiming a `dir` and `agent-org-<slug>.gitconfig` per identity claiming
+    `orgs` (`hasconfig:remote.*.url:` includes after the `gitdir:` ones, so the owner wins, as in `~/.gitconfig`) that
+    it produces. Sets the bot author, the `devbox.coauthor` (the identity's own `name <email>`) that its config-based
+    `prepare-commit-msg`/`commit-msg` hook `devbox-coauthor` puts in a `Co-authored-by:` trailer on every commit the
+    bot authors - not a replayed cherry-pick, revert or rebase pick, git exporting no author there, and never an empty
+    message (git >= 2.54, which both doctors check),
     unsigned commits, the HTTPS credential-helper rewrite and no prompts (`credential.interactive = false`, an
     empty `core.askPass`) for agent git (`docs/git.md`); both installers
     leave that directory at mode 500 with 444 files, because `GIT_CONFIG_GLOBAL` points into it and a `git

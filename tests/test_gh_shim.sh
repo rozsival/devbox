@@ -46,6 +46,7 @@ name = Jane Work
 email = jane@work.example
 agent_name = work-bot[bot]
 agent_email = 2002+work-bot[bot]@users.noreply.github.com
+orgs = Acme-Corp
 
 [ghes]
 dir = ~/projects/ghes
@@ -98,6 +99,13 @@ printf 'GIT_CONFIG_GLOBAL=%s\n' "${GIT_CONFIG_GLOBAL-<unset>}"
 printf 'GH_CONFIG_DIR=%s\n' "${GH_CONFIG_DIR-<unset>}"
 printf 'ARGS=%s\n' "$*"
 for a in "$@"; do printf 'ARG<%s>\n' "${a}"; done
+# A body file's content as gh would read it: the shim removes its copy once gh
+# exits, so only gh can still see it.
+prev=''
+for a in "$@"; do
+  if [[ ${prev} == --body-file && -f ${a} ]]; then printf 'BODYFILE<%s>\n' "$(cat "${a}")"; fi
+  prev="${a}"
+done
 SPY
 chmod +x "${REAL_BIN}/gh"
 
@@ -308,10 +316,29 @@ assert_contains "${RUN_OUT}" $'ARG<Two nits.\n\n'"${TRAILER_WORK}>" "pr review -
 run_agent_gh "${WIDGET}" pr review 7 --approve
 assert_eq "ARGS=pr review 7 --approve" "$(grep '^ARGS=' <<<"${RUN_OUT}")" "no body, nothing added"
 
-printf 'From a file.\n' >"${TEST_TMP}/body.md"
-run_agent_gh "${WIDGET}" issue comment 3 --body-file "${TEST_TMP}/body.md"
-assert_contains "${RUN_OUT}" $'ARG<--body>\nARG<From a file.\n\n'"${TRAILER_WORK}>" "--body-file read and attributed"
-assert_not_contains "${RUN_OUT}" "ARG<--body-file>" "--body-file replaced by --body"
+mkdir -p "${TEST_TMP}/notes"
+printf 'From a file. ![shot](./shot.png)\n' >"${TEST_TMP}/notes/body.md"
+run_agent_gh "${WIDGET}" issue comment 3 --body-file "${TEST_TMP}/notes/body.md" --attach ./shot.png
+assert_exit 0 "${RUN_RC}" "issue comment --body-file"
+assert_contains "${RUN_OUT}" $'BODYFILE<From a file. ![shot](./shot.png)\n\n'"${TRAILER_WORK}>" "--body-file attributed"
+assert_contains "${RUN_OUT}" "ARG<${TEST_TMP}/notes/.gh-body." "the copy sits beside the original, where --attach paths resolve"
+assert_contains "${RUN_OUT}" $'ARG<--attach>\nARG<./shot.png>' "--attach kept"
+assert_eq "body.md" "$(ls -A "${TEST_TMP}/notes")" "the copy is removed once gh exits"
+assert_eq "From a file. ![shot](./shot.png)" "$(cat "${TEST_TMP}/notes/body.md")" "the original is left as it was"
+
+run_agent_gh "${TEST_TMP}/notes" pr create --title t --body-file=body.md
+assert_contains "${RUN_OUT}" "ARG<./.gh-body." "a relative --body-file= gets a relative copy"
+assert_contains "${RUN_OUT}" "BODYFILE<From a file." "--body-file= read"
+
+printf 'Done.\n\n%s\n' "${TRAILER_WORK}" >"${TEST_TMP}/notes/done.md"
+run_agent_gh "${WIDGET}" pr comment 7 -F "${TEST_TMP}/notes/done.md"
+assert_contains "${RUN_OUT}" $'ARG<--body-file>\nARG<'"${TEST_TMP}/notes/done.md>" "a file already attributed is passed on as is"
+
+chmod 500 "${TEST_TMP}/notes"
+run_agent_gh "${WIDGET}" pr comment 7 --body-file "${TEST_TMP}/notes/body.md"
+chmod 700 "${TEST_TMP}/notes"
+assert_contains "${RUN_OUT}" $'ARG<--body>\nARG<From a file. ![shot](./shot.png)\n\n'"${TRAILER_WORK}>" \
+  "no copy possible beside it: --body instead"
 
 : >"${CRED_LOG}"
 run env -i HOME="${HOME}" PATH="${BASE_PATH}" GIT_CONFIG_GLOBAL="${AGENT_GITCONFIG}" \
@@ -328,6 +355,19 @@ assert_contains "${RUN_OUT}" $'ARG<--body-file>\nARG<'"${TEST_TMP}/missing.md>" 
 run_agent_gh "${WIDGET}" pr list --search 'body'
 assert_eq "ARGS=pr list --search body" "$(grep '^ARGS=' <<<"${RUN_OUT}")" "other subcommands untouched"
 
+run_agent_gh "${WIDGET}" pr new --title t --body 'Aliased.'
+assert_contains "${RUN_OUT}" $'ARG<Aliased.\n\n'"${TRAILER_WORK}>" "gh pr new attributed"
+run_agent_gh "${WIDGET}" issue new --title t -b 'Aliased.'
+assert_contains "${RUN_OUT}" $'ARG<Aliased.\n\n'"${TRAILER_WORK}>" "gh issue new attributed"
+
+run_agent_gh "${WIDGET}" pr -R acme/widget comment 7 --body 'Repo first.'
+assert_contains "${RUN_OUT}" $'ARG<pr>\nARG<-R>\nARG<acme/widget>\nARG<comment>\nARG<7>\nARG<--body>\nARG<Repo first.\n\n'"${TRAILER_WORK}>" \
+  "-R before the subcommand: attributed, order kept"
+run_agent_gh "${WIDGET}" issue --repo=acme/widget comment 7 --body 'Repo first.'
+assert_contains "${RUN_OUT}" $'ARG<Repo first.\n\n'"${TRAILER_WORK}>" "--repo= before the subcommand"
+run_agent_gh "${WIDGET}" pr -R acme/widget list --search body
+assert_not_contains "${RUN_OUT}" "Co-authored-by" "-R before a read-only subcommand: untouched"
+
 test_start "agent gh api body fields on pulls and issues get the co-author"
 run_agent_gh "${WIDGET}" api -X POST 'repos/{owner}/{repo}/pulls/7/comments/99/replies' -f body='Fixed.'
 assert_contains "${RUN_OUT}" $'ARG<-f>\nARG<body=Fixed.\n\n'"${TRAILER_WORK}>" "review reply attributed"
@@ -342,6 +382,21 @@ assert_not_contains "${RUN_OUT}" "${TRAILER_WORK}" "endpoints outside pulls and 
 
 run_agent_gh "${WIDGET}" api graphql -f query='mutation { x }'
 assert_not_contains "${RUN_OUT}" "${TRAILER_WORK}" "graphql untouched"
+
+test_start "the co-author follows the target repository's owner, then the tree"
+# In the personal tree, but owned by an org [work] claims: the work identity,
+# as git credits a commit there.
+PERSONAL_CLONE="${HOME}/projects/corp-app"
+GIT_CONFIG_GLOBAL=/dev/null git init -q "${PERSONAL_CLONE}"
+GIT_CONFIG_GLOBAL=/dev/null git -C "${PERSONAL_CLONE}" remote add origin git@github.com:acme-corp/app.git
+run_agent_gh "${PERSONAL_CLONE}" pr comment 7 --body 'Org.'
+assert_contains "${RUN_OUT}" $'ARG<Org.\n\n'"${TRAILER_WORK}>" "origin owned by the identity's org, case ignored"
+run_agent_gh "${HOME}" pr comment 7 -R Acme-Corp/app --body 'Org.'
+assert_contains "${RUN_OUT}" $'ARG<Org.\n\n'"${TRAILER_WORK}>" "-R names the org"
+run_agent_gh "${HOME}" api repos/acme-corp/app/issues/7/comments -f body='Org.'
+assert_contains "${RUN_OUT}" $'ARG<body=Org.\n\n'"${TRAILER_WORK}>" "gh api endpoint names the org"
+run_agent_gh "${WIDGET}" pr comment 7 -R someone/else --body 'Other.'
+assert_contains "${RUN_OUT}" $'ARG<Other.\n\n'"${TRAILER_WORK}>" "an unclaimed owner keeps the tree's identity"
 
 test_start "the co-author follows the tree, and only agent sessions get one"
 run_agent_gh "${HOME}" issue create --title t --body 'Personal.'

@@ -299,11 +299,12 @@ doctor_laptop() {
     # Every identity that claims a tree: that is what bootstrap and agent install
     # render, because git applies every matching include and a nested tree would
     # otherwise inherit the outer identity's author.
-    for slug in $(di_dir_slugs); do
-      expected_agent_configs+=("agent-${slug}.gitconfig")
+    # Plus one co-author file per identity claiming orgs.
+    for name in $(di_agent_gitconfig_names); do
+      expected_agent_configs+=("${name}")
       rendered_slug="$(mktemp)"
-      di_render_agent_author "${slug}" >"${rendered_slug}"
-      cmp -s "${rendered_slug}" "${git_config_dir}/agent-${slug}.gitconfig" || stale+=("${git_config_dir}/agent-${slug}.gitconfig")
+      di_render_agent_file "${name}" >"${rendered_slug}"
+      cmp -s "${rendered_slug}" "${git_config_dir}/${name}" || stale+=("${git_config_dir}/${name}")
       rm -f "${rendered_slug}"
     done
     # A dropped or renamed identity must not keep claiming a tree through a file
