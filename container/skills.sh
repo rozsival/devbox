@@ -24,7 +24,7 @@ AGENT_BROWSER_VERSION="${AGENT_BROWSER_VERSION:-0.45.1}"
 # used, so a skill and the CLI it drives move together; anthropics/skills has
 # no tags, hence a commit - Renovate proposes the branch head as a new digest.
 # renovate: datasource=git-refs depName=anthropic-skills packageName=https://github.com/anthropics/skills branch=main
-SKILL_CREATOR_REF="${SKILL_CREATOR_REF:-c82f95bc9d46711013adb11f692bcd915f559ce0}"
+SKILL_CREATOR_REF="${SKILL_CREATOR_REF:-719bc4d770751e89b8937629f83a2f87bcdef070}"
 
 readonly HOME_DIR="${HOME:-/home/dev}"
 export PATH="${HOME_DIR}/.local/bin:${PATH}"
