@@ -14,7 +14,7 @@ ARG HOST_GID=1000
 # Git newer than Ubuntu's: agent commits credit their co-author through a
 # config-based hook, which git reads from 2.54 on (docs/git.md).
 # renovate: datasource=github-tags depName=git packageName=git/git
-ARG GIT_VERSION=2.56.1
+ARG GIT_VERSION=2.98.0
 # renovate: datasource=github-releases depName=herdr packageName=herdrdev/herdr
 ARG HERDR_VERSION=0.9.5
 # renovate: datasource=github-releases depName=nvm packageName=nvm-sh/nvm
@@ -27,19 +27,19 @@ ARG NODE_VERSION=26.15.1
 # renovate: datasource=node-version depName=node versioning=node
 ARG NODE_MAINTENANCE_VERSION=24.24.0
 # renovate: datasource=npm depName=pnpm
-ARG PNPM_VERSION=12.30.1
+ARG PNPM_VERSION=12.31.0
 # renovate: datasource=npm depName=corepack
 ARG COREPACK_VERSION=0.37.0
 # renovate: datasource=github-tags depName=rustup packageName=rust-lang/rustup
 ARG RUSTUP_VERSION=1.29.4
 # renovate: datasource=github-releases depName=rust packageName=rust-lang/rust
-ARG RUST_VERSION=1.100.1
+ARG RUST_VERSION=1.101.0
 # renovate: datasource=ruby-version depName=ruby versioning=ruby
-ARG RUBY_VERSION=4.0.10
+ARG RUBY_VERSION=4.1.0
 # renovate: datasource=github-releases depName=gh packageName=cli/cli
 ARG GH_VERSION=2.108.0
 # renovate: datasource=github-releases depName=lazygit packageName=jesseduffield/lazygit
-ARG LAZYGIT_VERSION=0.68.0
+ARG LAZYGIT_VERSION=0.69.0
 # renovate: datasource=github-releases depName=worktrunk packageName=max-sixty/worktrunk
 ARG WORKTRUNK_VERSION=0.85.1
 # renovate: datasource=github-releases depName=terraform packageName=hashicorp/terraform
